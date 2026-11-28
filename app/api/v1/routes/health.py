@@ -15,5 +15,5 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="database unavailable",
-        )
+        ) from None
     return {"status": "ok", "db": "ok"}
