@@ -1,0 +1,641 @@
+// ============================================================
+// GRADUATE FUNDING DISCOVERY PLATFORM — DB-DESIGN-GFDP-002
+// Database: PostgreSQL
+// Diagram format: DBML (dbdiagram.io)
+// Aligned with: PRD-GFDP-002 (v2.0)
+// ============================================================
+//
+// DEFERRED (per PRD-GFDP-002 §7.3) — not in this schema:
+//   programmes, programme_admission_cycles, programme_professors,
+//   funding_cycle_programmes, saved_programmes
+//
+// CONVENTIONS:
+//   - All *created_at / *updated_at columns are expected to receive
+//     DEFAULT now() in the Alembic migration; omitted here for DBML
+//     readability.
+//   - Status columns are varchar with documented allowed values in
+//     Notes; enforce with CHECK constraints in Alembic.
+//   - User-linked catalogue FK behaviour: RESTRICT / NO ACTION.
+//     Never CASCADE from user activity to canonical catalogue.
+// ============================================================
+
+
+// ============================================================
+// 1. USER MANAGEMENT
+// ============================================================
+
+Table users {
+  id uuid [pk]
+  full_name varchar(255) [not null]
+  email varchar(255) [not null, unique]
+  password_hash varchar(255) [not null]
+  is_email_verified boolean [not null, default: false]
+  is_active boolean [not null, default: true]
+  is_admin boolean [not null, default: false]
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  indexes {
+    email [unique]
+    (is_active, is_admin)
+  }
+}
+
+Table user_preferences {
+  id uuid [pk]
+  user_id uuid [not null, unique]
+  preferred_degree_levels jsonb
+  preferred_countries jsonb [default: "canada"]
+  preferred_funding_types jsonb
+  created_at timestamp [not null]
+  updated_at timestamp
+}
+
+Table notification_preferences {
+  id uuid [pk]
+  user_id uuid [not null, unique]
+  email_notifications_enabled boolean [not null, default: true]
+  morning_delivery_time time
+  evening_delivery_time time
+  timezone varchar(100) [not null, default: 'Africa/Lagos']
+  created_at timestamp [not null]
+  updated_at timestamp
+}
+
+Table email_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  token_hash varchar(255) [not null, unique]
+  expires_at timestamp [not null]
+  used_at timestamp
+  purpose varchar(255)  // 'email_verification' | 'password_reset'
+  created_at timestamp [not null]
+
+  indexes {
+    user_id
+    expires_at
+  }
+}
+
+Table refresh_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  token_hash varchar(255) [not null, unique]
+  expires_at timestamp [not null]
+  revoked_at timestamp
+  created_at timestamp [not null]
+
+  indexes {
+    user_id
+    expires_at
+    (user_id, revoked_at)
+  }
+}
+
+
+// ============================================================
+// 2. ACADEMIC CATALOGUE
+// (programmes and programme_admission_cycles DEFERRED)
+// ============================================================
+
+Table universities {
+  id uuid [pk]
+  name varchar(255) [not null]
+  slug varchar(255) [not null]
+  country varchar(100) [not null]
+  province varchar(100)  // added: needed for MVP filter (§6.4 FR-S2)
+  city varchar(100)
+  website_url text
+  logo_url text
+  description text
+  institution_type varchar(50)
+  is_active boolean [not null, default: true]
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  indexes {
+    (country, slug) [unique]
+    name
+    province
+  }
+}
+
+Table professors {
+  id uuid [pk]
+  full_name varchar(255) [not null]
+  email varchar(255)
+  profile_url text
+  personal_website text
+  biography text
+  research_summary text
+  recruitment_status varchar(50) [not null, default: 'unknown']
+  recruitment_verified_at timestamp
+  verification_status varchar(50) [not null, default: 'unknown']
+  verified_at timestamp
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // recruitment_status: explicitly_recruiting | not_recruiting | unknown
+  // verification_status: unknown | pending | verified | stale
+
+  indexes {
+    full_name
+    email
+    recruitment_status
+    verification_status
+    verified_at
+  }
+}
+
+Table professor_affiliations {
+  id uuid [pk]
+  professor_id uuid [not null]
+  university_id uuid [not null]
+  department varchar(255)
+  position varchar(100)
+  is_primary boolean [not null, default: false]
+  start_date date
+  end_date date
+  profile_url text
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  indexes {
+    professor_id
+    university_id
+    (professor_id, university_id) [unique]
+  }
+}
+
+Table research_areas {
+  id uuid [pk]
+  name varchar(255) [not null, unique]
+  description text
+  created_at timestamp [not null]
+}
+
+Table professor_research_areas {
+  professor_id uuid [not null]
+  research_area_id uuid [not null]
+
+  indexes {
+    (professor_id, research_area_id) [pk]
+  }
+}
+
+
+// ============================================================
+// 3. FUNDING MANAGEMENT
+// ============================================================
+
+Table funding_opportunities {
+  id uuid [pk]
+  title varchar(255) [not null]
+  slug varchar(255) [not null]
+  description text
+  funding_type varchar(100) [not null]
+  funding_coverage varchar(100)
+  provider_name varchar(255)
+  provider_type varchar(100)
+  official_url text
+  general_eligibility text
+  eligible_degree_levels jsonb
+  eligible_nationalities jsonb
+  international_eligibility varchar(50) [not null, default: 'unknown']
+  is_recurring boolean [not null, default: false]
+  status varchar(50) [not null, default: 'active']
+  source_url text
+  verification_status varchar(50) [not null, default: 'unknown']
+  verified_at timestamp
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // funding_type: scholarship | bursary | grant | studentship
+  //   | tuition_waiver | ra_ship | ta_ship
+  //   | supervisor_funded_position | departmental_package | other
+  // international_eligibility: yes | no | unknown  (default unknown, §6.2 FR-F2)
+  // status: active | inactive | archived
+  // verification_status: unknown | pending | verified | stale
+
+  indexes {
+    slug [unique]
+    title
+    funding_type
+    status
+    international_eligibility
+    verification_status
+    verified_at
+  }
+}
+
+Table funding_cycles {
+  id uuid [pk]
+  funding_opportunity_id uuid [not null]
+  cycle_name varchar(150)
+  academic_year varchar(20)
+  intake varchar(100)
+  application_open_date date
+  application_deadline date
+  start_date date
+  end_date date
+  amount_min numeric(14,2)
+  amount_max numeric(14,2)
+  currency varchar(3)
+  coverage_details text
+  eligibility_details text
+  international_eligibility varchar(50) [not null, default: 'unknown']
+  recruitment_status varchar(50) [not null, default: 'unknown']
+  application_url text
+  source_url text
+  status varchar(50) [not null, default: 'unknown']
+  verification_status varchar(50) [not null, default: 'unknown']
+  verified_at timestamp
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // status: open | closed | upcoming | unknown
+  // international_eligibility: yes | no | unknown
+  // recruitment_status (for supervisor_funded_position cycles):
+  //   open | closed | unknown
+  // verification_status: unknown | pending | verified | stale
+
+  indexes {
+    funding_opportunity_id
+    (funding_opportunity_id, cycle_name, academic_year) [unique]
+    application_deadline
+    status
+    recruitment_status
+    international_eligibility
+    verification_status
+    verified_at
+  }
+}
+
+// Advertised positions (funding_opportunities of type supervisor_funded_position)
+// are linked to one or more professors here. Also usable for professor-named
+// awards that are not supervisor-funded.
+
+Table funding_opportunity_professors {
+  funding_opportunity_id uuid [not null]
+  professor_id uuid [not null]
+  created_at timestamp [not null]
+
+  indexes {
+    (funding_opportunity_id, professor_id) [pk]
+    professor_id
+  }
+}
+
+Table funding_cycle_universities {
+  funding_cycle_id uuid [not null]
+  university_id uuid [not null]
+  created_at timestamp [not null]
+
+  indexes {
+    (funding_cycle_id, university_id) [pk]
+    university_id
+  }
+}
+
+
+// ============================================================
+// 4. VERIFICATION
+// ============================================================
+// Polymorphic audit trail. Exactly one of the three entity FKs
+// must be populated per row (enforce with CHECK in Alembic).
+// Current state also lives on the entity itself
+// (verification_status + verified_at) per PRD §6.10 FR-V2.
+
+Table verification_history {
+  id uuid [pk]
+  funding_opportunity_id uuid
+  funding_cycle_id uuid
+  professor_id uuid
+  verification_status varchar(50) [not null]
+  verification_method varchar(100)
+  evidence_url text
+  notes text
+  verified_by uuid [not null]
+  verified_at timestamp [not null]
+  created_at timestamp [not null]
+
+  // verification_status: verified | rejected | stale | needs_review
+  // Exactly one of funding_opportunity_id / funding_cycle_id / professor_id
+  // must be non-null. Enforce via CHECK constraint in the migration.
+
+  indexes {
+    funding_opportunity_id
+    funding_cycle_id
+    professor_id
+    verification_status
+    verified_at
+    verified_by
+  }
+}
+
+
+// ============================================================
+// 5. USER ACTIVITIES
+// (saved_programmes DEFERRED)
+// ============================================================
+
+Table saved_funding_opportunities {
+  id uuid [pk]
+  user_id uuid [not null]
+  funding_opportunity_id uuid [not null]
+  created_at timestamp [not null]
+
+  indexes {
+    (user_id, funding_opportunity_id) [unique]
+    funding_opportunity_id
+  }
+}
+
+Table saved_professors {
+  id uuid [pk]
+  user_id uuid [not null]
+  professor_id uuid [not null]
+  created_at timestamp [not null]
+
+  indexes {
+    (user_id, professor_id) [unique]
+    professor_id
+  }
+}
+
+// Applications link to a funding cycle only (PRD §6.6, §7.3).
+// FK to funding_cycles uses RESTRICT: a cycle referenced by an
+// application can never be hard-deleted; it is soft-closed via status.
+
+Table applications {
+  id uuid [pk]
+  user_id uuid [not null]
+  funding_cycle_id uuid [not null]
+  application_name varchar(255)
+  status varchar(50) [not null, default: 'draft']
+  application_url text
+  deadline date
+  submitted_at timestamp
+  decision_date date
+  notes text
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // status: draft | submitted | interview | offer | rejected | withdrawn
+
+  indexes {
+    user_id
+    funding_cycle_id
+    status
+    deadline
+    (user_id, funding_cycle_id) [unique]
+  }
+}
+
+Table outreach_records {
+  id uuid [pk]
+  user_id uuid [not null]
+  professor_id uuid [not null]
+  subject varchar(255)
+  message_summary text
+  communication_channel varchar(50) [not null, default: 'email']
+  status varchar(50) [not null, default: 'draft']
+  sent_at timestamp
+  response_received_at timestamp
+  follow_up_date date
+  notes text
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  indexes {
+    user_id
+    professor_id
+    status
+    follow_up_date
+  }
+}
+
+
+// ============================================================
+// 6. DATA SOURCES AND INGESTION
+// ============================================================
+
+Table data_sources {
+  id uuid [pk]
+  name varchar(255) [not null]
+  source_type varchar(50) [not null]
+  access_method varchar(50) [not null, default: 'unreviewed']
+  base_url text [not null]
+  adapter_key varchar(100) [not null]
+  configuration jsonb
+  schedule_frequency varchar(50)
+  is_active boolean [not null, default: true]
+
+  // Permission assessment (PRD §6.9 FR-I1, FR-I6)
+  permission_status varchar(50) [not null, default: 'unreviewed']
+  permission_notes text
+  robots_checked_at timestamp
+  terms_url text
+  reviewed_at timestamp
+  review_due_at timestamp
+
+  last_successful_run_at timestamp
+  next_scheduled_run_at timestamp
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // access_method: official_api | permitted_web_extraction | manual | unreviewed
+  // permission_status: approved | conditional | denied | unreviewed
+  // Scheduler MUST reject any source where permission_status != 'approved'.
+
+  indexes {
+    source_type
+    access_method
+    permission_status
+    is_active
+    next_scheduled_run_at
+    review_due_at
+  }
+}
+
+Table source_universities {
+  source_id uuid [not null]
+  university_id uuid [not null]
+
+  indexes {
+    (source_id, university_id) [pk]
+    university_id
+  }
+}
+
+Table ingestion_runs {
+  id uuid [pk]
+  source_id uuid [not null]
+  status varchar(50) [not null]
+  started_at timestamp [not null]
+  completed_at timestamp
+  records_found int [not null, default: 0]
+  records_created int [not null, default: 0]
+  records_updated int [not null, default: 0]
+  records_failed int [not null, default: 0]
+  error_message text
+  metadata jsonb
+
+  // status: running | succeeded | failed | partial
+
+  indexes {
+    source_id
+    status
+    started_at
+    (source_id, started_at)
+  }
+}
+
+// Maps external records to canonical records.
+// Exactly one of the entity FKs must be populated per row.
+
+Table source_records {
+  id uuid [pk]
+  source_id uuid [not null]
+  ingestion_run_id uuid [not null]
+  external_id varchar(255)
+  external_url text
+  entity_type varchar(50) [not null]
+  university_id uuid
+  funding_opportunity_id uuid
+  funding_cycle_id uuid
+  professor_id uuid
+  raw_data jsonb
+  content_hash varchar(128)
+  first_seen_at timestamp [not null]
+  last_seen_at timestamp [not null]
+  created_at timestamp [not null]
+  updated_at timestamp
+
+  // entity_type: university | funding_opportunity | funding_cycle | professor
+  // Exactly one of the canonical FKs must be non-null.
+
+  indexes {
+    source_id
+    external_id
+    entity_type
+    content_hash
+    university_id
+    funding_opportunity_id
+    funding_cycle_id
+    professor_id
+    (source_id, external_id) [unique]
+  }
+}
+
+
+// ============================================================
+// 7. NOTIFICATIONS AND EMAIL DELIVERY
+// ============================================================
+
+Table notifications {
+  id uuid [pk]
+  user_id uuid [not null]
+  title varchar(255) [not null]
+  message text
+  resource_url text
+  is_read boolean [not null, default: false]
+  created_at timestamp [not null]
+  read_at timestamp
+
+  indexes {
+    (user_id, is_read)
+    created_at
+  }
+}
+
+Table email_deliveries {
+  id uuid [pk]
+  user_id uuid [not null]
+  scheduled_for timestamp [not null]
+  sent_at timestamp
+  status varchar(50) [not null, default: 'pending']
+  subject varchar(255)
+  provider_message_id varchar(255)
+  error_message text
+  created_at timestamp [not null]
+
+  // status: pending | sent | failed | skipped
+
+  indexes {
+    user_id
+    scheduled_for
+    status
+    (user_id, scheduled_for)
+  }
+}
+
+Table email_delivery_items {
+  id uuid [pk]
+  email_delivery_id uuid [not null]
+  funding_cycle_id uuid [not null]
+  content_version varchar(128)
+  created_at timestamp [not null]
+
+  indexes {
+    (email_delivery_id, funding_cycle_id) [unique]
+    funding_cycle_id
+  }
+}
+
+
+// ============================================================
+// RELATIONSHIPS
+// ============================================================
+
+// User management
+Ref: user_preferences.user_id - users.id
+Ref: notification_preferences.user_id - users.id
+Ref: email_tokens.user_id > users.id
+Ref: refresh_tokens.user_id > users.id
+
+// Academic catalogue
+Ref: professor_affiliations.professor_id > professors.id
+Ref: professor_affiliations.university_id > universities.id
+Ref: professor_research_areas.professor_id > professors.id
+Ref: professor_research_areas.research_area_id > research_areas.id
+
+// Funding
+Ref: funding_cycles.funding_opportunity_id > funding_opportunities.id
+Ref: funding_opportunity_professors.funding_opportunity_id > funding_opportunities.id
+Ref: funding_opportunity_professors.professor_id > professors.id
+Ref: funding_cycle_universities.funding_cycle_id > funding_cycles.id
+Ref: funding_cycle_universities.university_id > universities.id
+
+// Verification (polymorphic: exactly one target populated)
+Ref: verification_history.funding_opportunity_id >? funding_opportunities.id
+Ref: verification_history.funding_cycle_id >? funding_cycles.id
+Ref: verification_history.professor_id >? professors.id
+Ref: verification_history.verified_by > users.id
+
+// User activities
+Ref: saved_funding_opportunities.user_id > users.id
+Ref: saved_funding_opportunities.funding_opportunity_id > funding_opportunities.id
+Ref: saved_professors.user_id > users.id
+Ref: saved_professors.professor_id > professors.id
+Ref: applications.user_id > users.id
+Ref: applications.funding_cycle_id > funding_cycles.id  // RESTRICT in migration
+Ref: outreach_records.user_id > users.id
+Ref: outreach_records.professor_id > professors.id
+
+// Data ingestion
+Ref: source_universities.source_id > data_sources.id
+Ref: source_universities.university_id > universities.id
+Ref: ingestion_runs.source_id > data_sources.id
+Ref: source_records.source_id > data_sources.id
+Ref: source_records.ingestion_run_id > ingestion_runs.id
+Ref: source_records.university_id >? universities.id
+Ref: source_records.funding_opportunity_id >? funding_opportunities.id
+Ref: source_records.funding_cycle_id >? funding_cycles.id
+Ref: source_records.professor_id >? professors.id
+
+// Notifications
+Ref: notifications.user_id > users.id
+Ref: email_deliveries.user_id > users.id
+Ref: email_delivery_items.email_delivery_id > email_deliveries.id
+Ref: email_delivery_items.funding_cycle_id > funding_cycles.id
