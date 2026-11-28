@@ -32,4 +32,6 @@ jobs:
         run: uv run mypy app
 
       - name: Pytest
+        env:
+          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test_db
         run: uv run pytest

@@ -1,0 +1,32 @@
+name: PR
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  title:
+    name: Check PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6.1.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  description:
+    name: Check PR description
+    runs-on: ubuntu-latest
+    steps:
+      - name: Description not empty
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.pull_request.body || "";
+            const stripped = body.replace(/<!--[\s\S]*?-->/g, "").trim();
+            const minLength = 20;
+            if (stripped.length < minLength) {
+              core.setFailed(
+                `PR description is too short (${stripped.length} chars). ` +
+                `Please describe what this PR does.`
+              );
+            }
