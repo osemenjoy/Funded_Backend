@@ -5,6 +5,7 @@ from sqlalchemy import pool
 
 from app.core.config import settings
 from app.core.db import Base
+from app.modules.auth import models  # noqa: F401  (register models on Base.metadata)
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
