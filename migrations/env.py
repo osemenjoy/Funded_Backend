@@ -3,8 +3,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import pool
 
-from app.core.config import settings
 from app.core.db import Base
+from app.core.db_settings import database_settings
 from app.modules.auth import models  # noqa: F401  (register models on Base.metadata)
 
 # this is the Alembic Config object, which provides
@@ -42,9 +42,9 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+    config.set_main_option("sqlalchemy.url", database_settings.DATABASE_URL)
     context.configure(
-        url=settings.DATABASE_URL,
+        url=database_settings.DATABASE_URL,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -58,7 +58,7 @@ def run_migrations_online() -> None:
     from sqlalchemy import create_engine
 
     connectable = create_engine(
-        settings.DATABASE_URL,
+        database_settings.DATABASE_URL,
         poolclass=pool.NullPool,
     )
 

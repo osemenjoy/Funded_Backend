@@ -3,10 +3,10 @@ from collections.abc import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.core.config import settings
+from app.core.db_settings import database_settings
 
 engine = create_engine(
-    settings.DATABASE_URL,
+    database_settings.DATABASE_URL,
     pool_pre_ping=True,
     connect_args={"prepare_threshold": None},
 )
