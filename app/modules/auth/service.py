@@ -61,6 +61,7 @@ def _issue_tokens(db: Session, user: User, *, revoke: RefreshToken | None = None
 
     if revoke is not None:
         revoke.revoked_at = now
+        
     repository.add_refresh_token(
         db,
         RefreshToken(
