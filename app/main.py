@@ -1,8 +1,9 @@
 import sentry_sdk
 from fastapi import FastAPI
 
-from app.api.v1.router import router as v1_router
 from app.core.config import settings
+from app.modules.auth.router import router as auth_router
+from app.modules.health.router import router as health_router
 
 if settings.SENTRY_DSN:
     sentry_sdk.init(
@@ -12,4 +13,5 @@ if settings.SENTRY_DSN:
     )
 
 app = FastAPI(title="Funded API", version="0.1.0")
-app.include_router(v1_router)
+app.include_router(health_router, prefix="/api/v1", tags=["health"])
+app.include_router(auth_router, prefix="/api/v1", tags=["auth"])

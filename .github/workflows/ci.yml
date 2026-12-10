@@ -34,4 +34,33 @@ jobs:
       - name: Pytest
         env:
           DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test_db
+          JWT_SECRET_KEY: ci-test-secret-key-not-for-production
+          BREVO_SENDER_EMAIL: no-reply@funded.app
         run: uv run pytest
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Scan Python code for vulnerabilities
+      - name: Run Bandit
+        run: |
+          pip install bandit
+          bandit -r app -ll
+
+      # Scan dependencies for known CVEs
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL,HIGH'
