@@ -35,7 +35,7 @@ def test_send_verification_email_posts_to_brevo(
     client = FakeClient()
     monkeypatch.setattr(email_service.httpx, "AsyncClient", lambda **kwargs: client)
     monkeypatch.setattr(email_service.settings, "BREVO_API_KEY", "test-api-key")
-    monkeypatch.setattr(email_service.settings, "APP_BASE_URL", "http://localhost:8000")
+    monkeypatch.setattr(email_service.settings, "FRONTEND_BASE_URL", "http://localhost:3000")
 
     asyncio.run(
         email_service.send_verification_email("ada@example.com", "Ada Lovelace", "raw-token")
@@ -46,22 +46,19 @@ def test_send_verification_email_posts_to_brevo(
     assert call["url"] == "https://api.brevo.com/v3/smtp/email"
     assert call["headers"]["api-key"] == "test-api-key"
     assert call["json"]["to"] == [{"email": "ada@example.com", "name": "Ada Lovelace"}]
-    assert (
-        "http://localhost:8000/api/v1/auth/verify-email?token=raw-token"
-        in call["json"]["htmlContent"]
-    )
+    assert "http://localhost:3000/verify-email?token=raw-token" in call["json"]["htmlContent"]
 
 
 def test_verification_template_renders_link_and_escapes_name() -> None:
     html = email_service.render_email_template(
         "verification.html",
         full_name="<Ada>",
-        verification_url="http://localhost:8000/verify?token=abc",
+        verification_url="http://localhost:3000/verify-email?token=abc",
         expires_in_hours=24,
         sender_name="Funded",
     )
 
-    assert 'href="http://localhost:8000/verify?token=abc"' in html
+    assert 'href="http://localhost:3000/verify-email?token=abc"' in html
     assert "&lt;Ada&gt;" in html
     assert "<Ada>" not in html
 
