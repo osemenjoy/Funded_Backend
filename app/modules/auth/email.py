@@ -30,8 +30,8 @@ def render_email_template(template_name: str, **context: Any) -> str:
 
 
 def build_verification_url(raw_token: str) -> str:
-    base_url = settings.APP_BASE_URL.rstrip("/")
-    return f"{base_url}/api/v1/auth/verify-email?token={raw_token}"
+    base_url = settings.FRONTEND_BASE_URL.rstrip("/")
+    return f"{base_url}/verify-email?token={raw_token}"
 
 
 def build_password_reset_url(raw_token: str) -> str:
