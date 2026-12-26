@@ -15,10 +15,19 @@ Use a modular monolith: one FastAPI application, one deployment, one
 database, with strict internal module boundaries.
 
 Module layout:
-- `app/core/` — cross-cutting concerns (config, db, logging)
-- `app/api/v1/routes/` — one file per resource
-- `app/models/` — SQLAlchemy models grouped by domain
-- `app/services/` — business logic, called by routes
+- `app/core/` — cross-cutting concerns (`config.py`, `db.py`, `security.py`,
+  `time.py`, `exceptions.py`)
+- `app/modules/<domain>/` — one package per domain (e.g. `app/modules/auth/`,
+  `app/modules/health/`) containing:
+  - `router.py` — HTTP endpoints
+  - `service.py` — business logic, called by routes
+  - `repository.py` — database queries
+  - `models.py` — SQLAlchemy models
+  - `schemas.py` — Pydantic request/response models
+  - `dependencies.py` — FastAPI dependencies (e.g. current-user guards)
+  - `email.py` + `templates/` — transactional email rendering/sending
+- `migrations/versions/` — Alembic migrations
+- `tests/` — pytest suite
 
 ## Consequences
 
