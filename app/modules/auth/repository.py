@@ -71,6 +71,17 @@ def revoke_refresh_tokens(db: Session, *, user_id: uuid.UUID, revoked_at: dateti
     )
 
 
+def revoke_refresh_token_family(db: Session, *, family_id: uuid.UUID, revoked_at: datetime) -> None:
+    db.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.family_id == family_id,
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=revoked_at)
+    )
+
+
 def flush(db: Session) -> None:
     db.flush()
 

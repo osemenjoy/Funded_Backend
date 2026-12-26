@@ -333,8 +333,110 @@ def test_refresh_rotates_tokens_and_revokes_old_one(
     reuse = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]})
     assert reuse.status_code == 401
 
+    # Replaying the revoked token is treated as theft and revokes its whole
+    # family, so the token issued by the legitimate rotation is no longer valid.
     again = client.post(REFRESH_URL, json={"refresh_token": second["refresh_token"]})
-    assert again.status_code == 200
+    assert again.status_code == 401
+
+
+def test_refresh_replay_revokes_entire_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    first = _login(client)
+    second = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]}).json()
+
+    db_session.expire_all()
+    family_id = db_session.scalar(
+        select(RefreshToken.family_id).where(
+            RefreshToken.token_hash == hash_token(first["refresh_token"])
+        )
+    )
+    assert family_id is not None
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]})
+    assert replay.status_code == 401
+
+    db_session.expire_all()
+    family_tokens = db_session.scalars(
+        select(RefreshToken).where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.family_id == family_id,
+        )
+    ).all()
+    assert len(family_tokens) == 2
+    assert all(token.revoked_at is not None for token in family_tokens)
+
+    newest = client.post(REFRESH_URL, json={"refresh_token": second["refresh_token"]})
+    assert newest.status_code == 401
+
+
+def test_refresh_replay_does_not_affect_other_login_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+    first_login = _login(client)
+    second_login = _login(client)
+
+    first_rotated = client.post(
+        REFRESH_URL, json={"refresh_token": first_login["refresh_token"]}
+    ).json()
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": first_login["refresh_token"]})
+    assert replay.status_code == 401
+
+    first_newest = client.post(REFRESH_URL, json={"refresh_token": first_rotated["refresh_token"]})
+    assert first_newest.status_code == 401
+
+    other_family = client.post(REFRESH_URL, json={"refresh_token": second_login["refresh_token"]})
+    assert other_family.status_code == 200
+
+
+def test_refresh_replay_after_logout_revokes_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    tokens = _login(client)
+
+    logout = client.post(LOGOUT_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert logout.status_code == 200
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert replay.status_code == 401
+
+    db_session.expire_all()
+    stored = db_session.scalar(select(RefreshToken).where(RefreshToken.user_id == user.id))
+    assert stored is not None
+    assert stored.revoked_at is not None
+
+
+def test_refresh_expired_unrevoked_token_does_not_revoke_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+    tokens = _login(client)
+
+    db_session.expire_all()
+    stored = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(tokens["refresh_token"]))
+    )
+    assert stored is not None
+    stored.expires_at = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+
+    response = client.post(REFRESH_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert response.status_code == 401
+
+    db_session.expire_all()
+    refreshed = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(tokens["refresh_token"]))
+    )
+    assert refreshed is not None
+    assert refreshed.revoked_at is None
 
 
 def test_refresh_rejects_unknown_token(client: TestClient) -> None:
