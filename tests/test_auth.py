@@ -180,6 +180,74 @@ def test_register_rejects_duplicate_email(client: TestClient, sent_tokens: list[
     assert response.json()["detail"] == "Email already registered"
 
 
+def test_register_rejects_password_too_short(client: TestClient) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 11,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_register_rejects_password_too_long(client: TestClient) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 129,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_register_accepts_valid_password(client: TestClient, sent_tokens: list[str]) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 12,
+        },
+    )
+
+    assert response.status_code == 201
+
+
+def test_reset_password_enforces_password_policy(
+    client: TestClient,
+    db_session: Session,
+    sent_tokens: list[str],
+    sent_reset_tokens: list[str],
+) -> None:
+    _register(client)
+    client.post(FORGOT_URL, json={"email": "ada@example.com"})
+    raw_token = sent_reset_tokens[0]
+
+    too_short = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 11},
+    )
+    assert too_short.status_code == 422
+
+    too_long = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 129},
+    )
+    assert too_long.status_code == 422
+
+    valid = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 12},
+    )
+    assert valid.status_code == 200
+
+
 def test_verify_email_marks_user_verified_and_token_used(
     client: TestClient, db_session: Session, sent_tokens: list[str]
 ) -> None:
