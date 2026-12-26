@@ -10,11 +10,11 @@
 //   funding_cycle_programmes, saved_programmes
 //
 // CONVENTIONS:
-//   - All *created_at / *updated_at columns are expected to receive
-//     DEFAULT now() in the Alembic migration; omitted here for DBML
-//     readability.
-//   - Status columns are varchar with documented allowed values in
-//     Notes; enforce with CHECK constraints in Alembic.
+//   - All timestamp columns are timestamptz (TIMESTAMP WITH TIME ZONE).
+//   - All *created_at / *updated_at columns receive DEFAULT now() in the
+//     migration; omitted here for DBML readability.
+//   - Status columns are varchar with documented allowed values and CHECK
+//     constraints (Python StrEnum, native_enum=False).
 //   - User-linked catalogue FK behaviour: RESTRICT / NO ACTION.
 //     Never CASCADE from user activity to canonical catalogue.
 // ============================================================
@@ -80,6 +80,7 @@ Table email_tokens {
 Table refresh_tokens {
   id uuid [pk]
   user_id uuid [not null]
+  family_id uuid [not null]
   token_hash varchar(255) [not null, unique]
   expires_at timestamp [not null]
   revoked_at timestamp
@@ -129,14 +130,15 @@ Table professors {
   biography text
   research_summary text
   recruitment_status varchar(50) [not null, default: 'unknown']
-  recruitment_verified_at timestamp
+  recruitment_verified_at timestamptz
   verification_status varchar(50) [not null, default: 'unknown']
-  verified_at timestamp
-  created_at timestamp [not null]
-  updated_at timestamp
+  openalex_id varchar(255) [unique]
+  verified_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [default: `now()`]
 
-  // recruitment_status: explicitly_recruiting | not_recruiting | unknown
-  // verification_status: unknown | pending | verified | stale
+  // recruitment_status CHECK: explicitly_recruiting | not_recruiting | unknown
+  // verification_status CHECK: unknown | pending | verified | stale
 
   indexes {
     full_name
@@ -149,16 +151,21 @@ Table professors {
 
 Table professor_affiliations {
   id uuid [pk]
-  professor_id uuid [not null]
-  university_id uuid [not null]
+  professor_id uuid [not null] // FK professors.id ON DELETE CASCADE
+  university_id uuid [not null] // FK universities.id ON DELETE RESTRICT
   department varchar(255)
   position varchar(100)
   is_primary boolean [not null, default: false]
   start_date date
   end_date date
   profile_url text
-  created_at timestamp [not null]
-  updated_at timestamp
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [default: `now()`]
+
+  // CHECK ck_professor_affiliations_date_order:
+  //   end_date IS NULL OR start_date IS NULL OR end_date >= start_date
+  // Partial unique index uq_professor_affiliations_one_primary on
+  //   (professor_id) WHERE is_primary = true: at most one primary per professor.
 
   indexes {
     professor_id
@@ -171,12 +178,12 @@ Table research_areas {
   id uuid [pk]
   name varchar(255) [not null, unique]
   description text
-  created_at timestamp [not null]
+  created_at timestamptz [not null, default: `now()`]
 }
 
 Table professor_research_areas {
-  professor_id uuid [not null]
-  research_area_id uuid [not null]
+  professor_id uuid [not null] // FK professors.id ON DELETE CASCADE
+  research_area_id uuid [not null] // FK research_areas.id ON DELETE CASCADE
 
   indexes {
     (professor_id, research_area_id) [pk]
@@ -203,19 +210,22 @@ Table funding_opportunities {
   eligible_nationalities jsonb
   international_eligibility varchar(50) [not null, default: 'unknown']
   is_recurring boolean [not null, default: false]
-  status varchar(50) [not null, default: 'active']
+  status varchar(50) [not null, default: 'draft']
   source_url text
   verification_status varchar(50) [not null, default: 'unknown']
-  verified_at timestamp
-  created_at timestamp [not null]
-  updated_at timestamp
+  verified_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [default: `now()`]
 
-  // funding_type: scholarship | bursary | grant | studentship
+  // funding_type CHECK: scholarship | bursary | grant | studentship
   //   | tuition_waiver | ra_ship | ta_ship
   //   | supervisor_funded_position | departmental_package | other
-  // international_eligibility: yes | no | unknown  (default unknown, §6.2 FR-F2)
-  // status: active | inactive | archived
-  // verification_status: unknown | pending | verified | stale
+  // international_eligibility CHECK: yes | no | unknown
+  //   (not null, default unknown; never defaults to yes)
+  // status CHECK: draft | published | archived (publication status)
+  // CHECK ck_funding_opportunities_published_requires_verification:
+  //   status <> 'published' OR (source_url IS NOT NULL AND verified_at IS NOT NULL)
+  // verification_status CHECK: unknown | pending | verified | stale
 
   indexes {
     slug [unique]
@@ -249,15 +259,25 @@ Table funding_cycles {
   source_url text
   status varchar(50) [not null, default: 'unknown']
   verification_status varchar(50) [not null, default: 'unknown']
-  verified_at timestamp
-  created_at timestamp [not null]
-  updated_at timestamp
+  verified_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [default: `now()`]
 
-  // status: open | closed | upcoming | unknown
-  // international_eligibility: yes | no | unknown
-  // recruitment_status (for supervisor_funded_position cycles):
-  //   open | closed | unknown
-  // verification_status: unknown | pending | verified | stale
+  // FK funding_opportunity_id REFERENCES funding_opportunities.id
+  //   ON DELETE RESTRICT (cycles are never hard-deleted with their opportunity)
+  // status CHECK: open | closed | upcoming | unknown
+  // international_eligibility CHECK: yes | no | unknown (not null, default unknown)
+  // recruitment_status CHECK: open | closed | unknown
+  // verification_status CHECK: unknown | pending | verified | stale
+  // CHECK ck_funding_cycles_amount_range:
+  //   amount_min IS NULL OR amount_max IS NULL OR amount_min <= amount_max
+  // CHECK ck_funding_cycles_application_date_order:
+  //   application_open_date IS NULL OR application_deadline IS NULL
+  //   OR application_open_date <= application_deadline
+  // UNIQUE uq_funding_cycles_funding_opportunity_id
+  //   (funding_opportunity_id, cycle_name, academic_year)
+  //   NULLS NOT DISTINCT (Postgres 15+): NULL cycle_name/academic_year
+  //   still count as equal for duplicate detection.
 
   indexes {
     funding_opportunity_id
@@ -276,9 +296,9 @@ Table funding_cycles {
 // awards that are not supervisor-funded.
 
 Table funding_opportunity_professors {
-  funding_opportunity_id uuid [not null]
-  professor_id uuid [not null]
-  created_at timestamp [not null]
+  funding_opportunity_id uuid [not null] // FK ON DELETE CASCADE
+  professor_id uuid [not null] // FK ON DELETE CASCADE
+  created_at timestamptz [not null, default: `now()`]
 
   indexes {
     (funding_opportunity_id, professor_id) [pk]
@@ -287,9 +307,9 @@ Table funding_opportunity_professors {
 }
 
 Table funding_cycle_universities {
-  funding_cycle_id uuid [not null]
-  university_id uuid [not null]
-  created_at timestamp [not null]
+  funding_cycle_id uuid [not null] // FK ON DELETE CASCADE
+  university_id uuid [not null] // FK ON DELETE CASCADE
+  created_at timestamptz [not null, default: `now()`]
 
   indexes {
     (funding_cycle_id, university_id) [pk]
