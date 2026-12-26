@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ from app.core.security import (
     generate_refresh_token,
     hash_password,
     hash_token,
+    verify_dummy_password,
     verify_password,
 )
 from app.core.time import as_utc, utcnow
@@ -53,7 +54,13 @@ def get_active_user(db: Session, user_id: UUID) -> User | None:
     return user
 
 
-def _issue_tokens(db: Session, user: User, *, revoke: RefreshToken | None = None) -> IssuedTokens:
+def _issue_tokens(
+    db: Session,
+    user: User,
+    *,
+    family_id: UUID,
+    revoke: RefreshToken | None = None,
+) -> IssuedTokens:
     now = utcnow()
     access_expires_at = now + timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES)
     refresh_expires_at = now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS)
@@ -66,6 +73,7 @@ def _issue_tokens(db: Session, user: User, *, revoke: RefreshToken | None = None
         db,
         RefreshToken(
             user_id=user.id,
+            family_id=family_id,
             token_hash=hash_token(raw_refresh_token),
             expires_at=refresh_expires_at,
         ),
@@ -139,7 +147,12 @@ def verify_email_token(db: Session, raw_token: str) -> User:
 
 def authenticate_user(db: Session, email: str, password: str) -> User:
     user = repository.get_user_by_email(db, _normalize_email(email))
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None:
+        # Run the same expensive Argon2 verification as a real check so response
+        # time does not reveal whether the email exists.
+        verify_dummy_password(password)
+        raise InvalidCredentialsError
+    if not verify_password(password, user.password_hash):
         raise InvalidCredentialsError
     if not user.is_active:
         raise AccountInactiveError
@@ -150,16 +163,24 @@ def authenticate_user(db: Session, email: str, password: str) -> User:
 
 def login_user(db: Session, email: str, password: str) -> IssuedTokens:
     user = authenticate_user(db, email, password)
-    return _issue_tokens(db, user)
+    return _issue_tokens(db, user, family_id=uuid4())
 
 
 def rotate_refresh_token(db: Session, raw_refresh_token: str) -> IssuedTokens:
     """Validate a refresh token, revoke it, and issue a new token pair."""
     token = repository.get_refresh_token(db, hash_token(raw_refresh_token), for_update=True)
-    if token is None or token.revoked_at is not None:
+    if token is None:
         raise InvalidRefreshTokenError
 
     now = utcnow()
+    if token.revoked_at is not None:
+        # A revoked token being presented again means it was replayed (likely
+        # stolen). Revoke every active token in the same family and persist
+        # that revocation before raising, so the 401 does not undo it.
+        repository.revoke_refresh_token_family(db, family_id=token.family_id, revoked_at=now)
+        repository.commit(db)
+        raise InvalidRefreshTokenError
+
     if as_utc(token.expires_at) <= now:
         raise InvalidRefreshTokenError
 
@@ -167,7 +188,7 @@ def rotate_refresh_token(db: Session, raw_refresh_token: str) -> IssuedTokens:
     if user is None or not user.is_active:
         raise InvalidRefreshTokenError
 
-    return _issue_tokens(db, user, revoke=token)
+    return _issue_tokens(db, user, family_id=token.family_id, revoke=token)
 
 
 def revoke_refresh_token(db: Session, raw_refresh_token: str) -> bool:
@@ -243,6 +264,15 @@ def create_password_reset_token(db: Session, email: str) -> tuple[User, str] | N
     )
     repository.commit(db)
     return user, raw_token
+
+
+# TODO(M6): schedule cleanup_expired_tokens with Celery once the worker exists.
+def cleanup_expired_tokens(db: Session, *, retention_days: int | None = None) -> None:
+    """Delete tokens that expired more than the retention window ago."""
+    days = settings.TOKEN_CLEANUP_RETENTION_DAYS if retention_days is None else retention_days
+    cutoff = utcnow() - timedelta(days=days)
+    repository.delete_expired_tokens(db, cutoff=cutoff)
+    repository.commit(db)
 
 
 def reset_password(db: Session, raw_token: str, new_password: str) -> User:

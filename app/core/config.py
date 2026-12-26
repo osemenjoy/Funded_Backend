@@ -14,6 +14,7 @@ class Settings(DatabaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     PASSWORD_RESET_TOKEN_TTL_MINUTES: int = 60
+    TOKEN_CLEANUP_RETENTION_DAYS: int = 7
 
     BREVO_API_KEY: str | None = None
     BREVO_SENDER_EMAIL: str

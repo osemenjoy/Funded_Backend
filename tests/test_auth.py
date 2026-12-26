@@ -1,9 +1,11 @@
+import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import jwt
 import pytest
-from fastapi import HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -29,8 +31,10 @@ from app.modules.auth.models import (
     RefreshToken,
     User,
 )
+from app.modules.auth.service import cleanup_expired_tokens
 
 REGISTER_URL = "/api/v1/auth/register"
+ME_URL = "/api/v1/auth/me"
 VERIFY_URL = "/api/v1/auth/verify-email"
 LOGIN_URL = "/api/v1/auth/login"
 REFRESH_URL = "/api/v1/auth/refresh"
@@ -178,6 +182,74 @@ def test_register_rejects_duplicate_email(client: TestClient, sent_tokens: list[
     assert response.json()["detail"] == "Email already registered"
 
 
+def test_register_rejects_password_too_short(client: TestClient) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 11,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_register_rejects_password_too_long(client: TestClient) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 129,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_register_accepts_valid_password(client: TestClient, sent_tokens: list[str]) -> None:
+    response = client.post(
+        REGISTER_URL,
+        json={
+            "full_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "x" * 12,
+        },
+    )
+
+    assert response.status_code == 201
+
+
+def test_reset_password_enforces_password_policy(
+    client: TestClient,
+    db_session: Session,
+    sent_tokens: list[str],
+    sent_reset_tokens: list[str],
+) -> None:
+    _register(client)
+    client.post(FORGOT_URL, json={"email": "ada@example.com"})
+    raw_token = sent_reset_tokens[0]
+
+    too_short = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 11},
+    )
+    assert too_short.status_code == 422
+
+    too_long = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 129},
+    )
+    assert too_long.status_code == 422
+
+    valid = client.post(
+        RESET_URL,
+        json={"token": raw_token, "new_password": "x" * 12},
+    )
+    assert valid.status_code == 200
+
+
 def test_verify_email_marks_user_verified_and_token_used(
     client: TestClient, db_session: Session, sent_tokens: list[str]
 ) -> None:
@@ -275,6 +347,25 @@ def test_login_rejects_wrong_password(
     assert response.json()["detail"] == "Invalid email or password"
 
 
+def test_login_unknown_email_matches_wrong_password_response(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+
+    wrong_password = client.post(
+        LOGIN_URL,
+        json={"email": "ada@example.com", "password": "wrong-password"},
+    )
+    unknown_email = client.post(
+        LOGIN_URL,
+        json={"email": "nobody@example.com", "password": PASSWORD},
+    )
+
+    assert unknown_email.status_code == wrong_password.status_code == 401
+    assert unknown_email.json() == wrong_password.json()
+
+
 def test_login_requires_verified_email(client: TestClient, sent_tokens: list[str]) -> None:
     _register(client)
 
@@ -333,8 +424,110 @@ def test_refresh_rotates_tokens_and_revokes_old_one(
     reuse = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]})
     assert reuse.status_code == 401
 
+    # Replaying the revoked token is treated as theft and revokes its whole
+    # family, so the token issued by the legitimate rotation is no longer valid.
     again = client.post(REFRESH_URL, json={"refresh_token": second["refresh_token"]})
-    assert again.status_code == 200
+    assert again.status_code == 401
+
+
+def test_refresh_replay_revokes_entire_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    first = _login(client)
+    second = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]}).json()
+
+    db_session.expire_all()
+    family_id = db_session.scalar(
+        select(RefreshToken.family_id).where(
+            RefreshToken.token_hash == hash_token(first["refresh_token"])
+        )
+    )
+    assert family_id is not None
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": first["refresh_token"]})
+    assert replay.status_code == 401
+
+    db_session.expire_all()
+    family_tokens = db_session.scalars(
+        select(RefreshToken).where(
+            RefreshToken.user_id == user.id,
+            RefreshToken.family_id == family_id,
+        )
+    ).all()
+    assert len(family_tokens) == 2
+    assert all(token.revoked_at is not None for token in family_tokens)
+
+    newest = client.post(REFRESH_URL, json={"refresh_token": second["refresh_token"]})
+    assert newest.status_code == 401
+
+
+def test_refresh_replay_does_not_affect_other_login_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+    first_login = _login(client)
+    second_login = _login(client)
+
+    first_rotated = client.post(
+        REFRESH_URL, json={"refresh_token": first_login["refresh_token"]}
+    ).json()
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": first_login["refresh_token"]})
+    assert replay.status_code == 401
+
+    first_newest = client.post(REFRESH_URL, json={"refresh_token": first_rotated["refresh_token"]})
+    assert first_newest.status_code == 401
+
+    other_family = client.post(REFRESH_URL, json={"refresh_token": second_login["refresh_token"]})
+    assert other_family.status_code == 200
+
+
+def test_refresh_replay_after_logout_revokes_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    tokens = _login(client)
+
+    logout = client.post(LOGOUT_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert logout.status_code == 200
+
+    replay = client.post(REFRESH_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert replay.status_code == 401
+
+    db_session.expire_all()
+    stored = db_session.scalar(select(RefreshToken).where(RefreshToken.user_id == user.id))
+    assert stored is not None
+    assert stored.revoked_at is not None
+
+
+def test_refresh_expired_unrevoked_token_does_not_revoke_family(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+    tokens = _login(client)
+
+    db_session.expire_all()
+    stored = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(tokens["refresh_token"]))
+    )
+    assert stored is not None
+    stored.expires_at = utcnow() - timedelta(seconds=1)
+    db_session.commit()
+
+    response = client.post(REFRESH_URL, json={"refresh_token": tokens["refresh_token"]})
+    assert response.status_code == 401
+
+    db_session.expire_all()
+    refreshed = db_session.scalar(
+        select(RefreshToken).where(RefreshToken.token_hash == hash_token(tokens["refresh_token"]))
+    )
+    assert refreshed is not None
+    assert refreshed.revoked_at is None
 
 
 def test_refresh_rejects_unknown_token(client: TestClient) -> None:
@@ -581,3 +774,246 @@ def test_get_current_admin_requires_admin_flag(
     with pytest.raises(HTTPException) as forbidden:
         get_current_admin(user=user)
     assert forbidden.value.status_code == 403
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_me_returns_current_user(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": str(user.id),
+        "full_name": "Ada Lovelace",
+        "email": "ada@example.com",
+        "is_email_verified": True,
+        "is_admin": False,
+    }
+
+
+def test_me_rejects_missing_token(client: TestClient) -> None:
+    response = client.get(ME_URL)
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_malformed_token(client: TestClient) -> None:
+    response = client.get(ME_URL, headers=_bearer("not-a-jwt"))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_expired_token(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() - timedelta(seconds=1))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_wrong_type_token(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    wrong_type = jwt.encode(
+        {
+            "sub": str(user.id),
+            "type": "refresh",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "iss": settings.JWT_ISSUER,
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+    response = client.get(ME_URL, headers=_bearer(wrong_type))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_tampered_signature(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+    replacement = "a" if access_token[-1] != "a" else "b"
+    tampered = access_token[:-1] + replacement
+
+    response = client.get(ME_URL, headers=_bearer(tampered))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_wrong_issuer(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    wrong_issuer = jwt.encode(
+        {
+            "sub": str(user.id),
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "iss": "another-service",
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+    response = client.get(ME_URL, headers=_bearer(wrong_issuer))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_inactive_user(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    user.is_active = False
+    db_session.commit()
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 401
+
+
+def test_cleanup_deletes_expired_tokens_and_keeps_others(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+
+    db_session.add_all(
+        [
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("expired-refresh"),
+                expires_at=now - timedelta(days=8),
+            ),
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("recently-revoked"),
+                expires_at=now + timedelta(days=1),
+                revoked_at=now - timedelta(days=1),
+            ),
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("active-refresh"),
+                expires_at=now + timedelta(days=10),
+            ),
+            EmailToken(
+                user_id=user.id,
+                token_hash=hash_token("expired-email"),
+                expires_at=now - timedelta(days=8),
+                purpose=EMAIL_VERIFICATION_PURPOSE,
+            ),
+            EmailToken(
+                user_id=user.id,
+                token_hash=hash_token("active-email"),
+                expires_at=now + timedelta(days=1),
+                purpose=EMAIL_VERIFICATION_PURPOSE,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    cleanup_expired_tokens(db_session)
+
+    db_session.expire_all()
+    remaining_refresh = set(
+        db_session.scalars(
+            select(RefreshToken.token_hash).where(RefreshToken.user_id == user.id)
+        ).all()
+    )
+    remaining_email = set(
+        db_session.scalars(select(EmailToken.token_hash).where(EmailToken.user_id == user.id)).all()
+    )
+
+    assert hash_token("expired-refresh") not in remaining_refresh
+    assert hash_token("recently-revoked") in remaining_refresh
+    assert hash_token("active-refresh") in remaining_refresh
+    assert hash_token("expired-email") not in remaining_email
+    assert hash_token("active-email") in remaining_email
+
+
+def test_cleanup_respects_retention_window(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    db_session.add(
+        RefreshToken(
+            user_id=user.id,
+            family_id=uuid.uuid4(),
+            token_hash=hash_token("eight-days-expired"),
+            expires_at=now - timedelta(days=8),
+        )
+    )
+    db_session.commit()
+
+    cleanup_expired_tokens(db_session, retention_days=30)
+
+    db_session.expire_all()
+    still_there = db_session.scalar(
+        select(RefreshToken.token_hash).where(
+            RefreshToken.token_hash == hash_token("eight-days-expired")
+        )
+    )
+    assert still_there is not None
+
+
+def test_admin_route_allows_only_admins(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+
+    admin_router = APIRouter()
+
+    @admin_router.get("/test-admin")
+    def admin_only(current_admin: User = Depends(get_current_admin)) -> dict[str, str]:
+        return {"email": current_admin.email}
+
+    test_app = FastAPI()
+    test_app.include_router(admin_router)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        yield db_session
+
+    test_app.dependency_overrides[get_db] = override_get_db
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    with TestClient(test_app) as test_client:
+        forbidden = test_client.get("/test-admin", headers=_bearer(access_token))
+        assert forbidden.status_code == 403
+
+        user.is_admin = True
+        db_session.commit()
+        allowed = test_client.get("/test-admin", headers=_bearer(access_token))
+        assert allowed.status_code == 200
+        assert allowed.json() == {"email": "ada@example.com"}
