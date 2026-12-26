@@ -47,7 +47,7 @@ jobs:
 
       - name: Pytest
         env:
-          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test_db
+          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/funded
           DATABASE_URL_TEST: postgresql+psycopg://test:test@localhost:5432/test_db
           JWT_SECRET_KEY: ci-test-secret-key-not-for-production
           BREVO_SENDER_EMAIL: no-reply@funded.app
