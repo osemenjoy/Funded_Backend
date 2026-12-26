@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -30,6 +31,7 @@ from app.modules.auth.models import (
     RefreshToken,
     User,
 )
+from app.modules.auth.service import cleanup_expired_tokens
 
 REGISTER_URL = "/api/v1/auth/register"
 ME_URL = "/api/v1/auth/me"
@@ -893,6 +895,96 @@ def test_me_rejects_inactive_user(
     response = client.get(ME_URL, headers=_bearer(access_token))
 
     assert response.status_code == 401
+
+
+def test_cleanup_deletes_expired_tokens_and_keeps_others(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+
+    db_session.add_all(
+        [
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("expired-refresh"),
+                expires_at=now - timedelta(days=8),
+            ),
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("recently-revoked"),
+                expires_at=now + timedelta(days=1),
+                revoked_at=now - timedelta(days=1),
+            ),
+            RefreshToken(
+                user_id=user.id,
+                family_id=uuid.uuid4(),
+                token_hash=hash_token("active-refresh"),
+                expires_at=now + timedelta(days=10),
+            ),
+            EmailToken(
+                user_id=user.id,
+                token_hash=hash_token("expired-email"),
+                expires_at=now - timedelta(days=8),
+                purpose=EMAIL_VERIFICATION_PURPOSE,
+            ),
+            EmailToken(
+                user_id=user.id,
+                token_hash=hash_token("active-email"),
+                expires_at=now + timedelta(days=1),
+                purpose=EMAIL_VERIFICATION_PURPOSE,
+            ),
+        ]
+    )
+    db_session.commit()
+
+    cleanup_expired_tokens(db_session)
+
+    db_session.expire_all()
+    remaining_refresh = set(
+        db_session.scalars(
+            select(RefreshToken.token_hash).where(RefreshToken.user_id == user.id)
+        ).all()
+    )
+    remaining_email = set(
+        db_session.scalars(select(EmailToken.token_hash).where(EmailToken.user_id == user.id)).all()
+    )
+
+    assert hash_token("expired-refresh") not in remaining_refresh
+    assert hash_token("recently-revoked") in remaining_refresh
+    assert hash_token("active-refresh") in remaining_refresh
+    assert hash_token("expired-email") not in remaining_email
+    assert hash_token("active-email") in remaining_email
+
+
+def test_cleanup_respects_retention_window(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    db_session.add(
+        RefreshToken(
+            user_id=user.id,
+            family_id=uuid.uuid4(),
+            token_hash=hash_token("eight-days-expired"),
+            expires_at=now - timedelta(days=8),
+        )
+    )
+    db_session.commit()
+
+    cleanup_expired_tokens(db_session, retention_days=30)
+
+    db_session.expire_all()
+    still_there = db_session.scalar(
+        select(RefreshToken.token_hash).where(
+            RefreshToken.token_hash == hash_token("eight-days-expired")
+        )
+    )
+    assert still_there is not None
 
 
 def test_admin_route_allows_only_admins(

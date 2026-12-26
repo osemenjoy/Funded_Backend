@@ -266,6 +266,15 @@ def create_password_reset_token(db: Session, email: str) -> tuple[User, str] | N
     return user, raw_token
 
 
+# TODO(M6): schedule cleanup_expired_tokens with Celery once the worker exists.
+def cleanup_expired_tokens(db: Session, *, retention_days: int | None = None) -> None:
+    """Delete tokens that expired more than the retention window ago."""
+    days = settings.TOKEN_CLEANUP_RETENTION_DAYS if retention_days is None else retention_days
+    cutoff = utcnow() - timedelta(days=days)
+    repository.delete_expired_tokens(db, cutoff=cutoff)
+    repository.commit(db)
+
+
 def reset_password(db: Session, raw_token: str, new_password: str) -> User:
     """Set a new password, consume the token, and revoke active refresh tokens."""
     token = repository.get_email_token(db, hash_token(raw_token), PASSWORD_RESET_PURPOSE)

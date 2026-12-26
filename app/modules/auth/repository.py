@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.modules.auth.models import EmailToken, RefreshToken, User
@@ -80,6 +80,16 @@ def revoke_refresh_token_family(db: Session, *, family_id: uuid.UUID, revoked_at
         )
         .values(revoked_at=revoked_at)
     )
+
+
+def delete_expired_tokens(db: Session, *, cutoff: datetime) -> None:
+    """Delete refresh and email tokens whose expiry is older than the cutoff.
+
+    Only rows past their expiry are removed. Revoked refresh tokens are kept
+    until they expire because replay detection relies on finding them.
+    """
+    db.execute(delete(RefreshToken).where(RefreshToken.expires_at < cutoff))
+    db.execute(delete(EmailToken).where(EmailToken.expires_at < cutoff))
 
 
 def flush(db: Session) -> None:
