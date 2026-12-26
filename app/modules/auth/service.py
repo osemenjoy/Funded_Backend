@@ -21,6 +21,7 @@ from app.core.security import (
     generate_refresh_token,
     hash_password,
     hash_token,
+    verify_dummy_password,
     verify_password,
 )
 from app.core.time import as_utc, utcnow
@@ -146,7 +147,12 @@ def verify_email_token(db: Session, raw_token: str) -> User:
 
 def authenticate_user(db: Session, email: str, password: str) -> User:
     user = repository.get_user_by_email(db, _normalize_email(email))
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None:
+        # Run the same expensive Argon2 verification as a real check so response
+        # time does not reveal whether the email exists.
+        verify_dummy_password(password)
+        raise InvalidCredentialsError
+    if not verify_password(password, user.password_hash):
         raise InvalidCredentialsError
     if not user.is_active:
         raise AccountInactiveError

@@ -14,6 +14,9 @@ from app.core.time import utcnow
 # argon2-cffi's PasswordHasher defaults to Type.ID, i.e. Argon2id.
 _password_hasher = PasswordHasher()
 
+# Precomputed hash used to equalise login timing when the email is unknown.
+_DUMMY_PASSWORD_HASH = _password_hasher.hash("dummy-password-for-timing")
+
 
 def hash_password(password: str) -> str:
     return _password_hasher.hash(password)
@@ -24,6 +27,11 @@ def verify_password(password: str, password_hash: str) -> bool:
         return _password_hasher.verify(password_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
+
+
+def verify_dummy_password(password: str) -> None:
+    """Burn the same Argon2 work as a real password check, discarding the result."""
+    verify_password(password, _DUMMY_PASSWORD_HASH)
 
 
 def generate_email_token() -> str:

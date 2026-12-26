@@ -277,6 +277,25 @@ def test_login_rejects_wrong_password(
     assert response.json()["detail"] == "Invalid email or password"
 
 
+def test_login_unknown_email_matches_wrong_password_response(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    _verify_user(db_session)
+
+    wrong_password = client.post(
+        LOGIN_URL,
+        json={"email": "ada@example.com", "password": "wrong-password"},
+    )
+    unknown_email = client.post(
+        LOGIN_URL,
+        json={"email": "nobody@example.com", "password": PASSWORD},
+    )
+
+    assert unknown_email.status_code == wrong_password.status_code == 401
+    assert unknown_email.json() == wrong_password.json()
+
+
 def test_login_requires_verified_email(client: TestClient, sent_tokens: list[str]) -> None:
     _register(client)
 
