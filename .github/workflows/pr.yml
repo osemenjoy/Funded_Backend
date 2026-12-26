@@ -30,3 +30,20 @@ jobs:
                 `Please describe what this PR does.`
               );
             }
+
+            const requiredSections = [
+              "## Summary",
+              "## Type of change",
+              "## Changes",
+              "## Testing",
+              "## Checklist",
+            ];
+            const missing = requiredSections.filter(
+              (section) => !stripped.toLowerCase().includes(section.toLowerCase())
+            );
+            if (missing.length > 0) {
+              core.setFailed(
+                `PR description is missing required sections: ${missing.join(", ")}. ` +
+                `Use the PR template in .github/pull_request_template.md.`
+              );
+            }
