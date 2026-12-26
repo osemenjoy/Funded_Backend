@@ -11,14 +11,17 @@ from app.core.exceptions import (
     InvalidPasswordResetTokenError,
     InvalidRefreshTokenError,
 )
+from app.modules.auth.dependencies import get_current_user
 from app.modules.auth.email import (
     send_password_reset_email,
     send_verification_email,
 )
+from app.modules.auth.models import User
 from app.modules.auth.schemas import (
     ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,
+    MeResponse,
     MessageResponse,
     RefreshRequest,
     RegisterRequest,
@@ -82,6 +85,11 @@ def register(
     background_tasks.add_task(send_verification_email, user.email, user.full_name, raw_token)
 
     return RegisterResponse.model_validate(user)
+
+
+@router.get("/me", response_model=MeResponse)
+def me(current_user: User = Depends(get_current_user)) -> User:
+    return current_user
 
 
 @router.get("/verify-email", response_model=VerifyEmailResponse)

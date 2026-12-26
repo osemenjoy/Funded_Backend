@@ -2,8 +2,9 @@ from collections.abc import Generator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import jwt
 import pytest
-from fastapi import HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -31,6 +32,7 @@ from app.modules.auth.models import (
 )
 
 REGISTER_URL = "/api/v1/auth/register"
+ME_URL = "/api/v1/auth/me"
 VERIFY_URL = "/api/v1/auth/verify-email"
 LOGIN_URL = "/api/v1/auth/login"
 REFRESH_URL = "/api/v1/auth/refresh"
@@ -683,3 +685,156 @@ def test_get_current_admin_requires_admin_flag(
     with pytest.raises(HTTPException) as forbidden:
         get_current_admin(user=user)
     assert forbidden.value.status_code == 403
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_me_returns_current_user(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": str(user.id),
+        "full_name": "Ada Lovelace",
+        "email": "ada@example.com",
+        "is_email_verified": True,
+        "is_admin": False,
+    }
+
+
+def test_me_rejects_missing_token(client: TestClient) -> None:
+    response = client.get(ME_URL)
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_malformed_token(client: TestClient) -> None:
+    response = client.get(ME_URL, headers=_bearer("not-a-jwt"))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_expired_token(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() - timedelta(seconds=1))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_wrong_type_token(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    wrong_type = jwt.encode(
+        {
+            "sub": str(user.id),
+            "type": "refresh",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "iss": settings.JWT_ISSUER,
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+    response = client.get(ME_URL, headers=_bearer(wrong_type))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_tampered_signature(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+    replacement = "a" if access_token[-1] != "a" else "b"
+    tampered = access_token[:-1] + replacement
+
+    response = client.get(ME_URL, headers=_bearer(tampered))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_wrong_issuer(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    now = utcnow()
+    wrong_issuer = jwt.encode(
+        {
+            "sub": str(user.id),
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+            "iss": "another-service",
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+    response = client.get(ME_URL, headers=_bearer(wrong_issuer))
+
+    assert response.status_code == 401
+
+
+def test_me_rejects_inactive_user(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+    user.is_active = False
+    db_session.commit()
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    response = client.get(ME_URL, headers=_bearer(access_token))
+
+    assert response.status_code == 401
+
+
+def test_admin_route_allows_only_admins(
+    client: TestClient, db_session: Session, sent_tokens: list[str]
+) -> None:
+    _register(client)
+    user = _verify_user(db_session)
+
+    admin_router = APIRouter()
+
+    @admin_router.get("/test-admin")
+    def admin_only(current_admin: User = Depends(get_current_admin)) -> dict[str, str]:
+        return {"email": current_admin.email}
+
+    test_app = FastAPI()
+    test_app.include_router(admin_router)
+
+    def override_get_db() -> Generator[Session, None, None]:
+        yield db_session
+
+    test_app.dependency_overrides[get_db] = override_get_db
+    access_token = create_access_token(user.id, utcnow() + timedelta(minutes=5))
+
+    with TestClient(test_app) as test_client:
+        forbidden = test_client.get("/test-admin", headers=_bearer(access_token))
+        assert forbidden.status_code == 403
+
+        user.is_admin = True
+        db_session.commit()
+        allowed = test_client.get("/test-admin", headers=_bearer(access_token))
+        assert allowed.status_code == 200
+        assert allowed.json() == {"email": "ada@example.com"}
