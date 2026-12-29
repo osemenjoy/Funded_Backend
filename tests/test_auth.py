@@ -20,7 +20,6 @@ from app.core.security import (
     verify_password,
 )
 from app.core.time import utcnow
-from app.main import app
 from app.modules.auth import router as auth_routes
 from app.modules.auth.dependencies import get_current_admin, get_current_user
 from app.modules.auth.models import (
@@ -50,22 +49,6 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value
-
-
-@pytest.fixture()
-def client(
-    db_session: Session, monkeypatch: pytest.MonkeyPatch
-) -> Generator[TestClient, None, None]:
-    def override_get_db() -> Generator[Session, None, None]:
-        yield db_session
-
-    app.dependency_overrides[get_db] = override_get_db
-    monkeypatch.setattr(settings, "BREVO_API_KEY", None)
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-    finally:
-        app.dependency_overrides.clear()
 
 
 @pytest.fixture()

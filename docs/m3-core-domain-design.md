@@ -212,7 +212,7 @@ later without deleting the source mappings they touched.
 | `chk_sr_single_target` | CHECK `num_nonnulls(university_id, professor_id, funding_opportunity_id, funding_cycle_id) = 1 AND (target matches entity_type)` | One canonical target per source record and consistent type. |
 | `ck_source_records_entity_type` | CHECK IN (`university`, `professor`, `funding_opportunity`, `funding_cycle`) | Constrained entity types. |
 | `uq_source_records_source_id` (`source_id`, `entity_type`, `external_id`) NULLS NOT DISTINCT | Unique constraint | Ingestion dedupe key; NULLs treated equal. |
-| `fk_source_records_source_id_data_sources` | FK ON DELETE CASCADE | Deleting a source removes its mapping records. |
+| `fk_source_records_source_id_data_sources` | FK ON DELETE RESTRICT | Deleting a source must not delete its record mappings (provenance/dedupe history); the source must be cleaned up explicitly after mappings are gone. |
 | `fk_source_records_last_ingestion_run_id_ingestion_runs` | FK ON DELETE SET NULL | Old runs can be cleaned up without losing mappings. |
 | `fk_source_records_university_id_universities` | FK ON DELETE RESTRICT | Preserve provenance mapping for canonical rows. |
 | `fk_source_records_professor_id_professors` | FK ON DELETE RESTRICT | Preserve provenance mapping. |

@@ -524,7 +524,7 @@ Table ingestion_runs {
 
 Table source_records {
   id uuid [pk]
-  source_id uuid [not null] // FK data_sources.id ON DELETE CASCADE
+  source_id uuid [not null] // FK data_sources.id ON DELETE RESTRICT
   last_ingestion_run_id uuid // nullable FK ingestion_runs.id ON DELETE SET NULL
   external_id varchar(255)
   external_url text
