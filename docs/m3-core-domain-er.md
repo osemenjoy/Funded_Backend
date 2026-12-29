@@ -1,4 +1,4 @@
-# M3 Core Domain ER Diagram (M3.1 + M3.2)
+# M3 Core Domain ER Diagram (M3.1 – M3.4)
 
 ```mermaid
 erDiagram
@@ -121,6 +121,107 @@ erDiagram
         uuid university_id PK,FK
         timestamptz created_at
     }
+
+    verification_history {
+        uuid id PK
+        uuid funding_cycle_id FK
+        uuid funding_opportunity_id FK
+        uuid professor_id FK
+        varchar verification_status
+        varchar verification_method
+        text evidence_url
+        text notes
+        uuid verified_by FK
+        timestamptz verified_at
+        timestamptz created_at
+    }
+
+    data_sources {
+        uuid id PK
+        varchar name
+        varchar source_type
+        varchar access_method
+        text base_url
+        varchar adapter_key
+        jsonb configuration
+        varchar schedule_frequency
+        boolean is_active
+        varchar permission_status
+        text permission_notes
+        text terms_url
+        timestamptz robots_checked_at
+        timestamptz reviewed_at
+        timestamptz review_due_at
+        timestamptz last_successful_run_at
+        timestamptz next_scheduled_run_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    source_universities {
+        uuid source_id PK,FK
+        uuid university_id PK,FK
+    }
+
+    ingestion_runs {
+        uuid id PK
+        uuid source_id FK
+        varchar status
+        timestamptz started_at
+        timestamptz completed_at
+        int records_found
+        int records_created
+        int records_updated
+        int records_failed
+        text error_message
+        jsonb metadata
+        uuid retry_of_run_id FK
+    }
+
+    source_records {
+        uuid id PK
+        uuid source_id FK
+        uuid last_ingestion_run_id FK
+        varchar external_id
+        text external_url
+        varchar entity_type
+        uuid university_id FK
+        uuid professor_id FK
+        uuid funding_opportunity_id FK
+        uuid funding_cycle_id FK
+        jsonb raw_data
+        varchar content_hash
+        timestamptz first_seen_at
+        timestamptz last_seen_at
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    admin_audit_log {
+        uuid id PK
+        uuid admin_user_id FK
+        varchar action
+        varchar entity_type
+        uuid entity_id
+        jsonb changes
+        timestamptz created_at
+    }
+
+    users ||--o{ verification_history : "verified_by (SET NULL)"
+    funding_cycles ||--o{ verification_history : "target (RESTRICT)"
+    funding_opportunities ||--o{ verification_history : "target (RESTRICT)"
+    professors ||--o{ verification_history : "target (RESTRICT)"
+    data_sources ||--o{ source_universities : "covers (CASCADE)"
+    universities ||--o{ source_universities : "covered by (CASCADE)"
+    data_sources ||--o{ ingestion_runs : "runs (RESTRICT)"
+    ingestion_runs ||--o{ ingestion_runs : "retry of (SET NULL)"
+    data_sources ||--o{ source_records : "maps (CASCADE)"
+    ingestion_runs ||--o{ source_records : "last run (SET NULL)"
+    universities ||--o{ source_records : "target (RESTRICT)"
+    professors ||--o{ source_records : "target (RESTRICT)"
+    funding_opportunities ||--o{ source_records : "target (RESTRICT)"
+    funding_cycles ||--o{ source_records : "target (RESTRICT)"
+    users ||--o{ admin_audit_log : "admin_user_id (SET NULL)"
 
     universities ||--o{ professor_affiliations : "affiliated with (university delete RESTRICT)"
     professors ||--o{ professor_affiliations : "has affiliations (CASCADE)"
