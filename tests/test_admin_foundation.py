@@ -9,13 +9,14 @@ from app.main import app
 
 def _admin_routes() -> list[tuple[str, str]]:
     routes: list[tuple[str, str]] = []
-    for route in app.routes:
-        path = getattr(route, "path", "")
+    paths = app.openapi()["paths"]
+    for path, operations in paths.items():
         if not path.startswith("/api/v1/admin"):
             continue
-        for method in getattr(route, "methods", set()) or set():
-            if method not in {"HEAD", "OPTIONS"}:
-                routes.append((method, path))
+        for method in operations:
+            method_upper = method.upper()
+            if method_upper not in {"HEAD", "OPTIONS", "PARAMETERS"}:
+                routes.append((method_upper, path))
     return sorted(routes)
 
 

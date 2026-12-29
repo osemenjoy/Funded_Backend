@@ -38,7 +38,7 @@ class ValidationError(AppError):
     def __init__(
         self, message: str, code: str = "validation_error", details: Any | None = None
     ) -> None:
-        super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, code, message, details)
+        super().__init__(422, code, message, details)
 
 
 def _envelope(code: str, message: str, details: Any | None = None) -> dict[str, Any]:
@@ -55,7 +55,7 @@ def _code_for_status(status_code: int) -> str:
         status.HTTP_403_FORBIDDEN: "forbidden",
         status.HTTP_404_NOT_FOUND: "not_found",
         status.HTTP_409_CONFLICT: "conflict",
-        status.HTTP_422_UNPROCESSABLE_ENTITY: "validation_error",
+        422: "validation_error",
     }.get(status_code, "http_error")
 
 
@@ -90,7 +90,7 @@ async def _validation_error_handler(_request: Request, exc: RequestValidationErr
         for error in exc.errors()
     ]
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=422,
         content=_envelope("validation_error", "Request validation failed", details),
     )
 
