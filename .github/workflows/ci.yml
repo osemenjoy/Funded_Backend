@@ -8,6 +8,20 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +47,8 @@ jobs:
 
       - name: Pytest
         env:
-          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test_db
+          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/funded
+          DATABASE_URL_TEST: postgresql+psycopg://test:test@localhost:5432/test_db
           JWT_SECRET_KEY: ci-test-secret-key-not-for-production
           BREVO_SENDER_EMAIL: no-reply@funded.app
         run: uv run pytest
