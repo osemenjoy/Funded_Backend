@@ -10,6 +10,12 @@ from app.core.db import Base, enum_column_type
 from app.core.enums import VerificationStatus
 
 
+class VerificationTargetType(StrEnum):
+    FUNDING_OPPORTUNITY = "funding_opportunity"
+    FUNDING_CYCLE = "funding_cycle"
+    PROFESSOR = "professor"
+
+
 class VerificationMethod(StrEnum):
     MANUAL = "manual"
     AUTOMATED = "automated"

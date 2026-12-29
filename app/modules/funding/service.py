@@ -470,24 +470,33 @@ def update_opportunity(
 
 def publish_opportunity(db: Session, admin: User, opportunity_id: uuid.UUID) -> FundingOpportunity:
     opportunity = _get_opportunity(db, opportunity_id)
-    missing_fields: list[str] = []
-    if not opportunity.source_url:
-        missing_fields.append("source_url")
-    if opportunity.verified_at is None:
-        missing_fields.append("verified_at")
-    if missing_fields:
-        raise ConflictError(
-            f"Cannot publish: missing required field(s): {', '.join(missing_fields)}",
-            code="publish_blocked",
-            details={"missing_fields": missing_fields},
+    failures: list[str] = []
+    failed_fields: list[str] = []
+    if opportunity.verification_status is not VerificationStatus.VERIFIED:
+        failures.append(
+            "verification_status must be 'verified' "
+            f"(currently '{opportunity.verification_status.value}')"
         )
+        failed_fields.append("verification_status")
+    if opportunity.verified_at is None:
+        failures.append("verified_at is required")
+        failed_fields.append("verified_at")
+    if not opportunity.source_url:
+        failures.append("source_url is required")
+        failed_fields.append("source_url")
     if opportunity.funding_type is _SUPERVISOR_TYPE and not _opportunity_professor_ids(
         db, opportunity.id
     ):
+        failures.append("at least one linked professor is required for supervisor_funded_position")
+        failed_fields.append("professor_ids")
+    if failures:
         raise ConflictError(
-            "Cannot publish: supervisor_funded_position requires at least one linked professor",
+            f"Cannot publish: {'; '.join(failures)}",
             code="publish_blocked",
-            details={"missing_fields": ["professor_ids"]},
+            details={
+                "failed_conditions": failures,
+                "missing_fields": failed_fields,
+            },
         )
     changes: dict[str, dict[str, Any]] = {}
     if opportunity.status is not OpportunityStatus.PUBLISHED:
