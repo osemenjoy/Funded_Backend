@@ -4,6 +4,11 @@ Source of truth: `docs/schema.dbml` and the M3 task instructions. The PRD v2.0 i
 not present in this repository, so task instructions were used where they differ
 from the DBML (see conflicts in the PR summary).
 
+> **TODO (M5.2):** the "app unique cycle" rule for `applications`
+> (`UNIQUE (user_id, funding_cycle_id)`) is NOT in this batch because the
+> `applications` table is created with M5.2. Add the constraint to that
+> migration when the table is introduced.
+
 All constraint names come from the shared `MetaData` naming convention in
 `app/core/db.py`: `pk_%(table_name)s`, `fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s`,
 `uq_%(table_name)s_%(column_0_name)s`, `ck_%(table_name)s_%(constraint_name)s`,
