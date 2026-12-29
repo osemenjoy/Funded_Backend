@@ -1,17 +1,17 @@
 import uuid
-from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.modules.admin.models import AdminAuditLog
-from app.modules.funding.models import FundingOpportunity, FundingOpportunityProfessor
+from app.modules.funding.models import FundingOpportunityProfessor
 
 OPP = "/api/v1/admin/funding-opportunities"
 CYCLES = "/api/v1/admin/funding-cycles"
 UNIS = "/api/v1/admin/universities"
 PROFS = "/api/v1/admin/professors"
+VERIFICATIONS = "/api/v1/admin/verifications"
 
 
 def _create_university(client: TestClient, headers: dict[str, str], name: str | None = None) -> str:
@@ -305,37 +305,54 @@ def test_opportunity_detail_includes_cycles_universities_professors(
     assert [item["id"] for item in detail["professors"]] == [professor_id]
 
 
-def test_publish_requires_source_url_and_verified_at(
+def _verify_opportunity(client: TestClient, admin_headers: dict[str, str], opp_id: str) -> None:
+    response = client.post(
+        VERIFICATIONS,
+        json={
+            "target_type": "funding_opportunity",
+            "target_id": opp_id,
+            "status": "verified",
+            "evidence_url": "https://example.com/evidence",
+        },
+        headers=admin_headers,
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_publish_requires_source_url_verified_at_and_verified_status(
     client: TestClient, admin_headers: dict[str, str], db_session: Session
 ) -> None:
     opportunity = _create_opportunity(client, admin_headers)
     opp_id = str(opportunity["id"])
     before = _audit_count(db_session, opp_id)
 
-    missing_both = client.post(f"{OPP}/{opp_id}/publish", headers=admin_headers)
-    assert missing_both.status_code == 409
-    error = missing_both.json()["error"]
+    missing_all = client.post(f"{OPP}/{opp_id}/publish", headers=admin_headers)
+    assert missing_all.status_code == 409
+    error = missing_all.json()["error"]
     assert error["code"] == "publish_blocked"
+    assert "verification_status" in error["message"]
     assert "source_url" in error["message"]
     assert "verified_at" in error["message"]
-    assert set(error["details"]["missing_fields"]) == {"source_url", "verified_at"}
+    assert set(error["details"]["missing_fields"]) == {
+        "verification_status",
+        "verified_at",
+        "source_url",
+    }
     assert _audit_count(db_session, opp_id) == before
 
     client.patch(
         f"{OPP}/{opp_id}", json={"source_url": "https://example.com"}, headers=admin_headers
     )
     before = _audit_count(db_session, opp_id)
-    missing_verified = client.post(f"{OPP}/{opp_id}/publish", headers=admin_headers)
-    assert missing_verified.status_code == 409
-    assert "verified_at" in missing_verified.json()["error"]["message"]
+    still_unverified = client.post(f"{OPP}/{opp_id}/publish", headers=admin_headers)
+    assert still_unverified.status_code == 409
+    assert set(still_unverified.json()["error"]["details"]["missing_fields"]) == {
+        "verification_status",
+        "verified_at",
+    }
     assert _audit_count(db_session, opp_id) == before
 
-    db_session.expire_all()
-    row = db_session.get(FundingOpportunity, uuid.UUID(opp_id))
-    assert row is not None
-    row.verified_at = datetime.now(UTC)
-    db_session.commit()
-
+    _verify_opportunity(client, admin_headers, opp_id)
     published = client.post(f"{OPP}/{opp_id}/publish", headers=admin_headers)
     assert published.status_code == 200
     assert published.json()["status"] == "published"
@@ -365,10 +382,8 @@ def test_publish_supervisor_requires_linked_professor(
         source_url="https://example.com",
     )
     opp_id = str(opportunity["id"])
+    _verify_opportunity(client, admin_headers, opp_id)
     db_session.expire_all()
-    row = db_session.get(FundingOpportunity, uuid.UUID(opp_id))
-    assert row is not None
-    row.verified_at = datetime.now(UTC)
     db_session.execute(
         delete(FundingOpportunityProfessor).where(
             FundingOpportunityProfessor.funding_opportunity_id == uuid.UUID(opp_id)
