@@ -5,6 +5,7 @@ from sqlalchemy import pool
 
 from app.core.db import Base
 from app.core.db_settings import database_settings
+from app.modules.admin import models as admin_models  # noqa: F401
 from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.funding import models as funding_models  # noqa: F401
 from app.modules.professors import models as professor_models  # noqa: F401
