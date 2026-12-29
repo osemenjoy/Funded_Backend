@@ -53,8 +53,8 @@ class Professor(Base):
     verification_status: Mapped[VerificationStatus] = mapped_column(
         enum_column_type(VerificationStatus, name="verification_status"),
         nullable=False,
-        default=VerificationStatus.UNKNOWN,
-        server_default="unknown",
+        default=VerificationStatus.UNVERIFIED,
+        server_default="unverified",
         index=True,
     )
     openalex_id: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True)

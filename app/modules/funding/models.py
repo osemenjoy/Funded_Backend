@@ -109,8 +109,8 @@ class FundingOpportunity(Base):
     verification_status: Mapped[VerificationStatus] = mapped_column(
         enum_column_type(VerificationStatus, name="verification_status"),
         nullable=False,
-        default=VerificationStatus.UNKNOWN,
-        server_default="unknown",
+        default=VerificationStatus.UNVERIFIED,
+        server_default="unverified",
         index=True,
     )
     verified_at: Mapped[datetime | None] = mapped_column(
@@ -193,8 +193,8 @@ class FundingCycle(Base):
     verification_status: Mapped[VerificationStatus] = mapped_column(
         enum_column_type(VerificationStatus, name="verification_status"),
         nullable=False,
-        default=VerificationStatus.UNKNOWN,
-        server_default="unknown",
+        default=VerificationStatus.UNVERIFIED,
+        server_default="unverified",
         index=True,
     )
     verified_at: Mapped[datetime | None] = mapped_column(

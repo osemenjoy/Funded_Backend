@@ -2,7 +2,8 @@ from enum import StrEnum
 
 
 class VerificationStatus(StrEnum):
-    UNKNOWN = "unknown"
-    PENDING = "pending"
+    UNVERIFIED = "unverified"
     VERIFIED = "verified"
+    NEEDS_RECHECK = "needs_recheck"
+    REJECTED = "rejected"
     STALE = "stale"
