@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -19,6 +20,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql.elements import conv
 
 from app.core.db import Base, enum_column_type
 from app.core.time import utcnow
@@ -43,6 +45,13 @@ class IngestionRunStatus(StrEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     PARTIAL = "partial"
+
+
+class SourceEntityType(StrEnum):
+    UNIVERSITY = "university"
+    PROFESSOR = "professor"
+    FUNDING_OPPORTUNITY = "funding_opportunity"
+    FUNDING_CYCLE = "funding_cycle"
 
 
 class DataSource(Base):
@@ -155,4 +164,88 @@ class IngestionRun(Base):
         ForeignKey("ingestion_runs.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+
+
+class SourceRecord(Base):
+    __tablename__ = "source_records"
+    __table_args__ = (
+        CheckConstraint(
+            "num_nonnulls(university_id, professor_id, funding_opportunity_id, funding_cycle_id) "
+            "= 1 AND ("
+            "(entity_type = 'university' AND university_id IS NOT NULL) OR "
+            "(entity_type = 'professor' AND professor_id IS NOT NULL) OR "
+            "(entity_type = 'funding_opportunity' AND funding_opportunity_id IS NOT NULL) OR "
+            "(entity_type = 'funding_cycle' AND funding_cycle_id IS NOT NULL)"
+            ")",
+            name=conv("chk_sr_single_target"),
+        ),
+        UniqueConstraint(
+            "source_id",
+            "entity_type",
+            "external_id",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    source_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("data_sources.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    last_ingestion_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("ingestion_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    external_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    external_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entity_type: Mapped[SourceEntityType] = mapped_column(
+        enum_column_type(SourceEntityType, name="entity_type", length=50),
+        nullable=False,
+        index=True,
+    )
+    university_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("universities.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    professor_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("professors.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    funding_opportunity_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("funding_opportunities.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    funding_cycle_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("funding_cycles.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    raw_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        server_default=func.now(),
+        onupdate=utcnow,
     )
