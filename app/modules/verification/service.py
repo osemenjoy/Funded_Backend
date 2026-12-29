@@ -324,6 +324,75 @@ def list_verification_history(
     return rows, total
 
 
+def reconstruct_state(
+    db: Session,
+    target_type: VerificationTargetType | str,
+    target_id: uuid.UUID,
+) -> tuple[VerificationStatus, datetime | None]:
+    """Replay verification history in order and return the expected cached state."""
+    target_enum = _to_target_type(target_type)
+    column = getattr(VerificationHistory, _target_column(target_enum))
+    rows = db.scalars(
+        select(VerificationHistory)
+        .where(column == target_id)
+        .order_by(
+            VerificationHistory.verified_at.asc(),
+            VerificationHistory.created_at.asc(),
+            VerificationHistory.id.asc(),
+        )
+    ).all()
+
+    status = VerificationStatus.UNVERIFIED
+    verified_at: datetime | None = None
+    for row in rows:
+        status = row.verification_status
+        if row.verification_status is VerificationStatus.VERIFIED:
+            verified_at = row.verified_at
+    return status, verified_at
+
+
+def _same_time(first: datetime | None, second: datetime | None) -> bool:
+    if first is None or second is None:
+        return first is None and second is None
+    return as_utc(first) == as_utc(second)
+
+
+def find_inconsistencies(db: Session) -> list[VerificationInconsistency]:
+    """Find records whose cached state differs from their replayed history.
+
+    Records with no verification_history rows are treated as legacy/unmanaged
+    rows and skipped so pre-verification-API data does not create false
+    positives.
+    """
+    inconsistencies: list[VerificationInconsistency] = []
+    for target_type, (model, history_column, _) in _TARGET_CONFIG.items():
+        column = getattr(VerificationHistory, history_column)
+        target_ids = db.scalars(select(column).where(column.is_not(None)).distinct()).all()
+        for target_id in target_ids:
+            target = db.get(model, target_id)
+            if target is None:
+                continue
+            expected_status, expected_verified_at = reconstruct_state(db, target_type, target_id)
+            actual_status = target.verification_status
+            actual_verified_at = target.verified_at
+            if actual_status != expected_status or not _same_time(
+                actual_verified_at, expected_verified_at
+            ):
+                inconsistencies.append(
+                    VerificationInconsistency(
+                        target_type=target_type,
+                        target_id=target_id,
+                        display_name=_display_name(target_type, target),
+                        actual_status=actual_status,
+                        expected_status=expected_status,
+                        actual_verified_at=actual_verified_at,
+                        expected_verified_at=expected_verified_at,
+                    )
+                )
+    inconsistencies.sort(key=lambda item: (item.target_type.value, str(item.target_id)))
+    return inconsistencies
+
+
 def list_verification_queue(
     db: Session,
     *,
