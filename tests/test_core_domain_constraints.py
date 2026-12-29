@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date
 
 import pytest
 from sqlalchemy import func, select, text
@@ -22,6 +22,7 @@ from app.modules.professors.models import (
     ResearchArea,
 )
 from app.modules.universities.models import University
+from app.modules.verification.service import record_verification
 
 
 def _university(db: Session, **overrides: object) -> University:
@@ -277,11 +278,26 @@ def test_published_opportunity_requires_source_url_and_verified_at(
         )
     db_session.rollback()
 
-    missing_source = _opportunity(db_session, verified_at=datetime.now(UTC))
+    missing_source = _opportunity(db_session, source_url="https://example.com")
+    missing_source_id = missing_source.id
+    record_verification(
+        db_session,
+        None,
+        "funding_opportunity",
+        missing_source_id,
+        "verified",
+        "automated",
+        "https://example.com/evidence",
+    )
+    db_session.expire_all()
+    refreshed_missing_source = db_session.get(FundingOpportunity, missing_source_id)
+    assert refreshed_missing_source is not None
+    refreshed_missing_source.source_url = None
+    db_session.commit()
     with pytest.raises(IntegrityError):
         db_session.execute(
             text("UPDATE funding_opportunities SET status = 'published' WHERE id = :id"),
-            {"id": missing_source.id},
+            {"id": missing_source_id},
         )
     db_session.rollback()
 
@@ -289,14 +305,24 @@ def test_published_opportunity_requires_source_url_and_verified_at(
 def test_published_opportunity_allowed_with_source_and_verified_at(
     db_session: Session,
 ) -> None:
-    opportunity = _opportunity(
+    opportunity = _opportunity(db_session, source_url="https://example.com")
+    opportunity_id = opportunity.id
+    record_verification(
         db_session,
-        status=OpportunityStatus.PUBLISHED,
-        source_url="https://example.com",
-        verified_at=datetime.now(UTC),
+        None,
+        "funding_opportunity",
+        opportunity_id,
+        "verified",
+        "automated",
+        "https://example.com/evidence",
     )
+    db_session.expire_all()
+    refreshed = db_session.get(FundingOpportunity, opportunity_id)
+    assert refreshed is not None
+    refreshed.status = OpportunityStatus.PUBLISHED
+    db_session.commit()
 
-    assert opportunity.status is OpportunityStatus.PUBLISHED
+    assert refreshed.status is OpportunityStatus.PUBLISHED
 
 
 def test_international_eligibility_defaults_to_unknown(db_session: Session) -> None:
