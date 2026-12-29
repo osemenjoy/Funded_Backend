@@ -8,10 +8,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.db import Base
 from app.core.db_settings import database_settings
+from app.modules.admin import models as admin_models  # noqa: F401
 from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.funding import models as funding_models  # noqa: F401
 from app.modules.professors import models as professor_models  # noqa: F401
+from app.modules.sources import models as source_models  # noqa: F401
 from app.modules.universities import models as university_models  # noqa: F401
+from app.modules.verification import models as verification_models  # noqa: F401
 
 
 class TestSettings(BaseSettings):
