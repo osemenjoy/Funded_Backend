@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends
 
 from app.modules.auth.dependencies import get_current_admin
+from app.modules.universities.admin_router import router as universities_router
 
 router = APIRouter(dependencies=[Depends(get_current_admin)])
+router.include_router(universities_router, prefix="/universities", tags=["admin: universities"])
