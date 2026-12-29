@@ -22,3 +22,9 @@ uv run python -m app.cli make-admin user@example.com
 
 The command is idempotent, refuses unknown/unverified/inactive users, and writes
 an `admin_audit_log` row with `admin_user_id = NULL` and `action = make_admin`.
+
+## Documentation
+
+- Admin API endpoint table: `docs/api.md`
+- Admin API design decisions: `docs/adr/0003-admin-api.md`
+- Database schema: `docs/schema.dbml` and `docs/m3-core-domain-design.md`
