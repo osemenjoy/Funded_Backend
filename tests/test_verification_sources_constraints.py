@@ -315,6 +315,24 @@ def test_deleting_funding_cycle_with_verification_history_restricted(
     db_session.rollback()
 
 
+def test_deleting_data_source_with_source_record_is_restricted(
+    db_session: Session,
+) -> None:
+    source = _data_source(db_session)
+    university = _university(db_session)
+    _source_record(
+        db_session,
+        source,
+        entity_type=SourceEntityType.UNIVERSITY,
+        university_id=university.id,
+    )
+
+    db_session.delete(source)
+    with pytest.raises(IntegrityError):
+        db_session.flush()
+    db_session.rollback()
+
+
 def test_deleting_ingestion_run_nulls_last_ingestion_run_on_records(
     db_session: Session,
 ) -> None:

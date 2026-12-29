@@ -215,7 +215,7 @@ erDiagram
     universities ||--o{ source_universities : "covered by (CASCADE)"
     data_sources ||--o{ ingestion_runs : "runs (RESTRICT)"
     ingestion_runs ||--o{ ingestion_runs : "retry of (SET NULL)"
-    data_sources ||--o{ source_records : "maps (CASCADE)"
+    data_sources ||--o{ source_records : "maps (RESTRICT)"
     ingestion_runs ||--o{ source_records : "last run (SET NULL)"
     universities ||--o{ source_records : "target (RESTRICT)"
     professors ||--o{ source_records : "target (RESTRICT)"
