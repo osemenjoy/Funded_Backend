@@ -50,8 +50,21 @@ List endpoints return `{items, total, limit, offset}` (`limit` default 25, max
 | POST | `/api/v1/admin/professors/{professor_id}/positions/{opportunity_id}` | Link supervisor-funded position |
 | DELETE | `/api/v1/admin/professors/{professor_id}/positions/{opportunity_id}` | Unlink position (auto-resets recruitment status if last sourced position) |
 
+## Admin: Verifications
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/v1/admin/verifications` | Record a manual verification (`target_type`, `target_id`, `status`, optional `evidence_url`, `notes`); returns history row + resulting record `verification_status`/`verified_at` |
+| GET | `/api/v1/admin/verifications` | List history (filters: `target_type`, `target_id`, `status`, `verified_by`; newest first) |
+| GET | `/api/v1/admin/verification-queue` | Records needing attention (`unverified`, `needs_recheck`, `stale`; oldest first; filters `target_type`, `status`) |
+
+Publishing a funding opportunity now requires `verification_status = verified`,
+`verified_at`, and `source_url` (plus a linked professor for
+`supervisor_funded_position`).
+
 ## CLI
 
 ```bash
 uv run python -m app.cli make-admin user@example.com
+uv run python -m app.cli check-verification
 ```

@@ -86,11 +86,12 @@ to JSON-safe primitives. Password/token/secret-like fields are stripped.
 ### Publish as a separate action
 
 `POST /funding-opportunities/{id}/publish` is separate from PATCH so publishing
-is an explicit, auditable state transition. The database CHECK enforces
-`published` requires `source_url` and `verified_at`. The service checks the same
-conditions first to return a clear 409 naming the missing field(s), and also
-enforces the `supervisor_funded_position` rule (at least one linked professor)
-which a single-row CHECK cannot express.
+is an explicit, auditable state transition. Publishing requires
+`verification_status = verified`, `verified_at`, `source_url` (see ADR-004) and,
+for `supervisor_funded_position`, at least one linked professor. The database
+CHECK enforces the `source_url`/`verified_at` subset; the service checks all
+conditions first to return a clear 409 listing every failing condition, and
+enforces the professor rule which a single-row CHECK cannot express.
 
 ### Supervisor-funded position rules
 

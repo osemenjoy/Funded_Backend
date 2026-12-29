@@ -36,8 +36,32 @@ uv run python -m app.cli check-verification
 It exits non-zero if any inconsistency is found. Records with no history rows
 are treated as legacy and skipped.
 
+## Admin API endpoints
+
+All endpoints under `/api/v1/admin` require an admin Bearer access token.
+
+| Method | Path | Description |
+|---|---|---|
+| GET/POST/PATCH | `/api/v1/admin/universities` (`/{university_id}`) | List/create/get/update universities |
+| POST | `/api/v1/admin/universities/{university_id}/deactivate` | Soft deactivate university |
+| POST | `/api/v1/admin/universities/{university_id}/activate` | Reactivate university |
+| GET/POST/PATCH | `/api/v1/admin/funding-opportunities` (`/{opportunity_id}`) | List/create/get/update opportunities |
+| POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/publish` | Publish (requires verified status, verified_at, source_url, and linked professor for supervisor-funded) |
+| POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/archive` | Archive opportunity |
+| GET/POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/cycles` | List/create cycles |
+| PATCH | `/api/v1/admin/funding-cycles/{cycle_id}` | Update cycle |
+| POST | `/api/v1/admin/funding-cycles/{cycle_id}/close` | Close cycle |
+| GET/POST/PATCH | `/api/v1/admin/professors` (`/{professor_id}`) | List/create/get/update professors |
+| POST/PATCH/DELETE | `/api/v1/admin/professors/{professor_id}/affiliations` (`/{affiliation_id}`) | Add/update/remove affiliation |
+| POST/DELETE | `/api/v1/admin/professors/{professor_id}/positions/{opportunity_id}` | Link/unlink supervisor-funded position |
+| POST/GET | `/api/v1/admin/verifications` | Create manual verification / list verification history |
+| GET | `/api/v1/admin/verification-queue` | Records needing verification attention |
+
+Full details: `docs/api.md`.
+
 ## Documentation
 
 - Admin API endpoint table: `docs/api.md`
 - Admin API design decisions: `docs/adr/0003-admin-api.md`
+- Verification design decisions: `docs/adr/0004-verification.md`
 - Database schema: `docs/schema.dbml` and `docs/m3-core-domain-design.md`
