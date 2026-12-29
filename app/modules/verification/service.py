@@ -4,12 +4,12 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.enums import VerificationStatus
 from app.core.errors import ConflictError, NotFoundError, ValidationError
-from app.core.time import utcnow
+from app.core.time import as_utc, utcnow
 from app.modules.admin.audit import record_audit
 from app.modules.auth.models import User
 from app.modules.funding.models import FundingCycle, FundingOpportunity
@@ -19,6 +19,7 @@ from app.modules.verification.models import (
     VerificationMethod,
     VerificationTargetType,
 )
+from app.modules.verification.schemas import VerificationHistoryRead
 
 _TARGET_CONFIG: dict[VerificationTargetType, tuple[Any, str, str]] = {
     VerificationTargetType.FUNDING_OPPORTUNITY: (
@@ -32,6 +33,11 @@ _TARGET_CONFIG: dict[VerificationTargetType, tuple[Any, str, str]] = {
         "Funding cycle",
     ),
     VerificationTargetType.PROFESSOR: (Professor, "professor_id", "Professor"),
+}
+_QUEUE_STATUSES = {
+    VerificationStatus.UNVERIFIED,
+    VerificationStatus.NEEDS_RECHECK,
+    VerificationStatus.STALE,
 }
 
 
@@ -240,3 +246,119 @@ def record_verification(
 
     db.refresh(history)
     return history
+
+
+def verification_history_to_read(history: VerificationHistory) -> VerificationHistoryRead:
+    if history.funding_opportunity_id is not None:
+        target_type = VerificationTargetType.FUNDING_OPPORTUNITY
+        target_id = history.funding_opportunity_id
+    elif history.funding_cycle_id is not None:
+        target_type = VerificationTargetType.FUNDING_CYCLE
+        target_id = history.funding_cycle_id
+    elif history.professor_id is not None:
+        target_type = VerificationTargetType.PROFESSOR
+        target_id = history.professor_id
+    else:  # pragma: no cover - guarded by chk_vh_single_target
+        raise ValueError("Verification history row has no target")
+
+    return VerificationHistoryRead(
+        id=history.id,
+        target_type=target_type,
+        target_id=target_id,
+        funding_opportunity_id=history.funding_opportunity_id,
+        funding_cycle_id=history.funding_cycle_id,
+        professor_id=history.professor_id,
+        verification_status=history.verification_status,
+        verification_method=history.verification_method,
+        evidence_url=history.evidence_url,
+        notes=history.notes,
+        verified_by=history.verified_by,
+        verified_at=history.verified_at,
+        created_at=history.created_at,
+    )
+
+
+def list_verification_history(
+    db: Session,
+    *,
+    target_type: VerificationTargetType | None,
+    target_id: uuid.UUID | None,
+    status: VerificationStatus | None,
+    verified_by: uuid.UUID | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[VerificationHistory], int]:
+    filters: list[ColumnElement[bool]] = []
+    if target_type is not None:
+        column = getattr(VerificationHistory, _target_column(target_type))
+        filters.append(column.is_not(None))
+        if target_id is not None:
+            filters.append(column == target_id)
+    elif target_id is not None:
+        filters.append(
+            or_(
+                VerificationHistory.funding_opportunity_id == target_id,
+                VerificationHistory.funding_cycle_id == target_id,
+                VerificationHistory.professor_id == target_id,
+            )
+        )
+    if status is not None:
+        filters.append(VerificationHistory.verification_status == status)
+    if verified_by is not None:
+        filters.append(VerificationHistory.verified_by == verified_by)
+
+    total = db.scalar(select(func.count()).select_from(VerificationHistory).where(*filters)) or 0
+    rows = list(
+        db.scalars(
+            select(VerificationHistory)
+            .where(*filters)
+            .order_by(
+                VerificationHistory.verified_at.desc(),
+                VerificationHistory.created_at.desc(),
+                VerificationHistory.id.desc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        ).all()
+    )
+    return rows, total
+
+
+def list_verification_queue(
+    db: Session,
+    *,
+    target_type: VerificationTargetType | None,
+    status: VerificationStatus | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[QueueEntry], int]:
+    if status is None:
+        statuses = list(_QUEUE_STATUSES)
+    elif status in _QUEUE_STATUSES:
+        statuses = [status]
+    else:
+        return [], 0
+
+    target_types = list(_TARGET_CONFIG.keys()) if target_type is None else [target_type]
+    now = utcnow()
+    sortable: list[tuple[datetime, str, QueueEntry]] = []
+    for current_type in target_types:
+        model, _, _ = _TARGET_CONFIG[current_type]
+        rows = db.scalars(select(model).where(model.verification_status.in_(statuses))).all()
+        for target in rows:
+            reference = as_utc(target.verified_at or target.created_at)
+            age_days = max(0, (now - reference).days)
+            entry = QueueEntry(
+                target_type=current_type,
+                id=target.id,
+                display_name=_display_name(current_type, target),
+                verification_status=target.verification_status,
+                verified_at=target.verified_at,
+                age_days=age_days,
+            )
+            sortable.append((reference, str(target.id), entry))
+
+    sortable.sort(key=lambda item: (item[0], item[1]))
+    total = len(sortable)
+    items = [item[2] for item in sortable[offset : offset + limit]]
+    return items, total
