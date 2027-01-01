@@ -33,8 +33,10 @@ columns disagree:
 uv run python -m app.cli check-verification
 ```
 
-It exits non-zero if any inconsistency is found. Records with no history rows
-are treated as legacy and skipped.
+It exits non-zero if any inconsistency is found. It reports two categories
+separately: `unexplained state` (a non-default cached status or `verified_at`
+with zero history rows) and `mismatch` (cached state differs from replayed
+history).
 
 ## Admin API endpoints
 

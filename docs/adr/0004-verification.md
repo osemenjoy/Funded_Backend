@@ -66,7 +66,8 @@ the test suite runs on Postgres.
 
 - `verified` requires a valid `http`/`https` `evidence_url`.
 - `rejected` and `needs_recheck` require `notes`.
-- `unverified` may be set manually (no evidence/notes requirement).
+- `unverified` may be set manually, but requires `notes` (422
+  `notes_required` otherwise) so every manual state change records a reason.
 - `stale` is **system-only**: manual requests are rejected with 422
   (`stale_manual_forbidden`). The service supports `method="automated"` with
   `verified_by = NULL` for the future scheduled job; the HTTP API accepts only
@@ -102,16 +103,24 @@ covers the new routes (401 anonymous, 403 non-admin).
 last event's status; `verified_at` is the latest `verified` event's timestamp.
 A target with no history reconstructs to `(unverified, None)`.
 
-`find_inconsistencies(db)` compares every target **that has history** against
-its replayed state and reports mismatches in `verification_status` or
-`verified_at`. Targets with **no history rows** are treated as legacy/unmanaged
-records and skipped so pre-verification-API rows (for example data with a
-status set directly before this API existed) do not create false positives.
+`find_inconsistencies(db)` reports two separate categories:
 
-`python -m app.cli check-verification` prints inconsistencies and exits non-zero
-if any exist. The check exists because the record columns are a cache of the
-latest history event; if a bug, manual SQL edit, or partial write ever makes
-them diverge, this command detects it.
+1. **unexplained state** — a target with a non-default cached state
+   (`verification_status != unverified` or `verified_at IS NOT NULL`) and
+   **zero** history rows. A default-state target with no history is normal and
+   not reported.
+2. **mismatch** — a target that has history whose cached `verification_status`
+   or `verified_at` differs from the replayed state.
+
+Skipping records without history would hide the main bypass case: changing a
+record's verification columns directly (for example through manual SQL) without
+writing a history row. The replayed state for zero history rows is
+`(unverified, None)`, so any non-default cache is unexplained.
+
+`python -m app.cli check-verification` prints each category separately and
+exits non-zero if either exists. The check exists because the record columns are
+a cache of the latest history event; if a bug, manual SQL edit, or partial write
+ever makes them diverge, this command detects it.
 
 ### Publish gate
 
@@ -141,8 +150,8 @@ built.
 - Verification changes are atomic and auditable; concurrent verifications
   serialize via row locking.
 - Cached columns can drift only through bugs/manual SQL; `check-verification`
-  detects drift for any record with history.
-- Legacy rows without history are intentionally outside consistency checking
-  until they receive their first event.
+  detects drift for records with history and flags unexplained non-default
+  state for records without history.
 - Manual stale is forbidden; scheduled automation can use the service layer
   later.
+- Manual `unverified` events require notes, like rejections and rechecks.

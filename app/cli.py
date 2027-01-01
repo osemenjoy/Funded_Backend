@@ -6,7 +6,7 @@ from sqlalchemy import select
 from app.core.db import SessionLocal
 from app.modules.admin.audit import record_audit
 from app.modules.auth.models import User
-from app.modules.verification.service import find_inconsistencies
+from app.modules.verification.service import InconsistencyCategory, find_inconsistencies
 
 
 def make_admin(email: str) -> int:
@@ -39,15 +39,31 @@ def check_verification() -> int:
     if not inconsistencies:
         print("No verification inconsistencies found")
         return 0
-    for item in inconsistencies:
-        print(
-            f"INCONSISTENCY {item.target_type.value} {item.target_id} "
-            f"({item.display_name}): status={item.actual_status.value} "
-            f"expected={item.expected_status.value}; "
-            f"verified_at={item.actual_verified_at} "
-            f"expected={item.expected_verified_at}"
-        )
-    print(f"Found {len(inconsistencies)} verification inconsistenc(ies)")
+    unexplainable = [
+        item for item in inconsistencies if item.category is InconsistencyCategory.UNEXPLAINED_STATE
+    ]
+    mismatches = [
+        item for item in inconsistencies if item.category is InconsistencyCategory.MISMATCH
+    ]
+    for heading, items in (
+        ("UNEXPLAINED STATE", unexplainable),
+        ("MISMATCH", mismatches),
+    ):
+        if not items:
+            continue
+        print(f"{heading} ({len(items)}):")
+        for item in items:
+            print(
+                f"  {item.target_type.value} {item.target_id} "
+                f"({item.display_name}): status={item.actual_status.value} "
+                f"expected={item.expected_status.value}; "
+                f"verified_at={item.actual_verified_at} "
+                f"expected={item.expected_verified_at}"
+            )
+    print(
+        f"Found {len(unexplainable)} unexplained state and "
+        f"{len(mismatches)} mismatch verification inconsistenc(ies)"
+    )
     return 1
 
 
