@@ -138,9 +138,7 @@ def test_dry_run_writes_nothing(
     tmp_path: Path,
 ) -> None:
     directory = _copy_batch(tmp_path)
-    code, out, err = _seed_cli(
-        monkeypatch, db_session, capsys, directory, admin_user.email
-    )
+    code, out, err = _seed_cli(monkeypatch, db_session, capsys, directory, admin_user.email)
     assert code == 0, out + err
     assert "DRY RUN" in out
     assert "WOULD CREATE" in out
@@ -176,13 +174,10 @@ def test_apply_creates_expected_rows_and_report(
     assert len(opportunities) == 2
     assert len(cycles) == 2
     assert all(opp.status is OpportunityStatus.DRAFT for opp in opportunities)
-    assert all(
-        opp.verification_status is VerificationStatus.UNVERIFIED for opp in opportunities
-    )
+    assert all(opp.verification_status is VerificationStatus.UNVERIFIED for opp in opportunities)
     by_slug = {opp.slug: opp for opp in opportunities}
     assert (
-        by_slug["fixture-bursary-two"].international_eligibility
-        is InternationalEligibility.UNKNOWN
+        by_slug["fixture-bursary-two"].international_eligibility is InternationalEligibility.UNKNOWN
     )
     assert by_slug["fixture-scholarship-one"].eligible_degree_levels == ["masters", "phd"]
 
@@ -192,9 +187,7 @@ def test_apply_creates_expected_rows_and_report(
     assert len(links) == 2
     fall = cycle_by_key[("Fall", "2026/2027")]
     winter = cycle_by_key[("Winter", "2027/2028")]
-    assert {
-        (link.funding_cycle_id, link.university_id) for link in links
-    } == {
+    assert {(link.funding_cycle_id, link.university_id) for link in links} == {
         (fall.id, university_by_slug["fixture-university-one"].id),
         (winter.id, university_by_slug["fixture-university-two"].id),
     }
@@ -245,15 +238,16 @@ def test_changed_row_is_updated_through_service(
     tmp_path: Path,
 ) -> None:
     directory = _copy_batch(tmp_path)
-    assert _seed_cli(
-        monkeypatch, db_session, capsys, directory, admin_user.email, "--apply"
-    )[0] == 0
+    assert (
+        _seed_cli(monkeypatch, db_session, capsys, directory, admin_user.email, "--apply")[0] == 0
+    )
     before_audits = _count(db_session, AdminAuditLog)
 
     _rewrite_csv(
         directory / UNIVERSITY_FILE,
         lambda rows: [
-            {**row, "name": "Renamed University"} if row["slug"] == "fixture-university-one"
+            {**row, "name": "Renamed University"}
+            if row["slug"] == "fixture-university-one"
             else row
             for row in rows
         ],
@@ -266,8 +260,7 @@ def test_changed_row_is_updated_through_service(
     _rewrite_csv(
         directory / CYCLE_FILE,
         lambda rows: [
-            {**row, "amount_max": "20000"} if row["cycle_name"] == "Fall" else row
-            for row in rows
+            {**row, "amount_max": "20000"} if row["cycle_name"] == "Fall" else row for row in rows
         ],
     )
 
@@ -285,14 +278,10 @@ def test_changed_row_is_updated_through_service(
         select(FundingOpportunity).where(FundingOpportunity.slug == "fixture-scholarship-one")
     )
     assert opportunity is not None and opportunity.title == "Updated Scholarship Title"
-    cycle = db_session.scalar(
-        select(FundingCycle).where(FundingCycle.cycle_name == "Fall")
-    )
+    cycle = db_session.scalar(select(FundingCycle).where(FundingCycle.cycle_name == "Fall"))
     assert cycle is not None and str(cycle.amount_max) == "20000.00"
     update_audits = list(
-        db_session.scalars(
-            select(AdminAuditLog).where(AdminAuditLog.action == "update")
-        ).all()
+        db_session.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "update")).all()
     )
     assert len(update_audits) == 3
     assert _count(db_session, AdminAuditLog) == before_audits + 3
@@ -366,17 +355,17 @@ def test_bad_rows_reported_with_row_numbers_and_good_rows_continue(
     assert _count(db_session, University) == 2
     assert _count(db_session, FundingOpportunity) == 2
     assert _count(db_session, FundingCycle) == 2
-    assert db_session.scalar(
-        select(University).where(University.slug == "fixture-bad-province")
-    ) is None
-    assert db_session.scalar(
-        select(FundingOpportunity).where(
-            FundingOpportunity.slug == "fixture-bad-opportunity"
+    assert (
+        db_session.scalar(select(University).where(University.slug == "fixture-bad-province"))
+        is None
+    )
+    assert (
+        db_session.scalar(
+            select(FundingOpportunity).where(FundingOpportunity.slug == "fixture-bad-opportunity")
         )
-    ) is None
-    assert db_session.scalar(
-        select(FundingCycle).where(FundingCycle.cycle_name == "Bad")
-    ) is None
+        is None
+    )
+    assert db_session.scalar(select(FundingCycle).where(FundingCycle.cycle_name == "Bad")) is None
 
 
 def test_example_slugs_and_templates_directory_are_refused(
@@ -399,11 +388,14 @@ def test_example_slugs_and_templates_directory_are_refused(
     assert "example-" in out
     assert "refused" in out
     db_session.expire_all()
-    assert db_session.scalar(
-        select(FundingOpportunity).where(
-            FundingOpportunity.slug == "example-refused-opportunity"
+    assert (
+        db_session.scalar(
+            select(FundingOpportunity).where(
+                FundingOpportunity.slug == "example-refused-opportunity"
+            )
         )
-    ) is None
+        is None
+    )
     # Good rows are still imported.
     assert _count(db_session, FundingOpportunity) == 2
 
@@ -567,9 +559,7 @@ def test_publish_only_verified_rows_and_reports_blocked(
     assert unpublished.status is OpportunityStatus.DRAFT
     assert "blocked: verification_status is not verified" in out
     publish_audits = list(
-        db_session.scalars(
-            select(AdminAuditLog).where(AdminAuditLog.action == "publish")
-        ).all()
+        db_session.scalars(select(AdminAuditLog).where(AdminAuditLog.action == "publish")).all()
     )
     assert len(publish_audits) == 1
     assert publish_audits[0].entity_id == published.id
@@ -603,9 +593,7 @@ def test_publish_gate_rejection_is_reported_not_forced(
 
     # Break the cached verified_at directly so the publish gate rejects this row.
     db_session.execute(
-        text(
-            "UPDATE funding_opportunities SET verified_at = NULL WHERE slug = :slug"
-        ),
+        text("UPDATE funding_opportunities SET verified_at = NULL WHERE slug = :slug"),
         {"slug": "fixture-bursary-two"},
     )
     db_session.commit()
@@ -842,11 +830,7 @@ def test_validation_reports_all_problem_categories_and_writes_nothing(
     assert _count(db_session, FundingCycle) == 0
     assert _count(db_session, AdminAuditLog) == 0
 
-    blank_intl = next(
-        row
-        for row in result.data.opportunities
-        if row.slug == "fixture-bursary-two"
-    )
+    blank_intl = next(row for row in result.data.opportunities if row.slug == "fixture-bursary-two")
     assert blank_intl.international_eligibility is InternationalEligibility.UNKNOWN
 
 

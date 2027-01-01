@@ -187,9 +187,7 @@ class SeedRun:
 
     def format_report(self) -> str:
         lines: list[str] = []
-        lines.append(
-            f"{'APPLY' if self.apply else 'DRY RUN'} seed import for {self.directory}"
-        )
+        lines.append(f"{'APPLY' if self.apply else 'DRY RUN'} seed import for {self.directory}")
         if self.validation.issues:
             lines.append("")
             lines.append(f"Validation issues ({len(self.validation.issues)}):")
@@ -251,9 +249,7 @@ def _university_changes(existing: University, seed: UniversitySeed) -> dict[str,
     return changes
 
 
-def _opportunity_changes(
-    existing: FundingOpportunity, seed: OpportunitySeed
-) -> dict[str, Any]:
+def _opportunity_changes(existing: FundingOpportunity, seed: OpportunitySeed) -> dict[str, Any]:
     changes: dict[str, Any] = {}
     comparisons: list[tuple[str, Any]] = [
         ("title", seed.title),
@@ -573,9 +569,7 @@ def _run_opportunities(
                     ", ".join(sorted(changes)),
                 )
                 continue
-            update_opportunity(
-                db, admin, existing.id, FundingOpportunityUpdate(**changes)
-            )
+            update_opportunity(db, admin, existing.id, FundingOpportunityUpdate(**changes))
             run.add_result(
                 "opportunities",
                 OPPORTUNITY_FILE,
@@ -623,9 +617,7 @@ def _run_cycles(
     opportunity_states: dict[str, _OpportunityState],
 ) -> None:
     for seed in validation.data.cycles:
-        identifier = (
-            f"{seed.opportunity_slug}/{seed.cycle_name}/{seed.academic_year}"
-        )
+        identifier = f"{seed.opportunity_slug}/{seed.cycle_name}/{seed.academic_year}"
         issues = validation.issues_for(CYCLE_FILE, seed.row)
         if issues:
             run.add_result(
@@ -767,11 +759,7 @@ def _run_cycles(
                 seed,
                 resolved_university_ids,
             )
-            if (
-                unresolved_university_slugs
-                and not run.apply
-                and "university_ids" not in changes
-            ):
+            if unresolved_university_slugs and not run.apply and "university_ids" not in changes:
                 # A would-be-created university means the link set differs in the plan.
                 changes["university_ids"] = sorted(set(resolved_university_ids or []))
             if not changes:
@@ -795,9 +783,7 @@ def _run_cycles(
                     ", ".join(sorted(changes)),
                 )
                 continue
-            update_cycle(
-                db, admin, existing_cycle.id, FundingCycleUpdate(**changes)
-            )
+            update_cycle(db, admin, existing_cycle.id, FundingCycleUpdate(**changes))
             run.add_result(
                 "cycles",
                 CYCLE_FILE,

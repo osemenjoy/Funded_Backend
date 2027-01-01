@@ -406,9 +406,7 @@ def find_inconsistencies(db: Session) -> list[VerificationInconsistency]:
                         )
                     )
                 continue
-            expected_status, expected_verified_at = reconstruct_state(
-                db, target_type, target.id
-            )
+            expected_status, expected_verified_at = reconstruct_state(db, target_type, target.id)
             if actual_status != expected_status or not _same_time(
                 actual_verified_at, expected_verified_at
             ):

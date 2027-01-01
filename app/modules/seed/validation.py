@@ -260,9 +260,7 @@ def _require(
 ) -> str:
     value = _clean(row_data.get(field_name))
     if not value:
-        issues.append(
-            ValidationIssue(filename, row, field_name, "missing required field")
-        )
+        issues.append(ValidationIssue(filename, row, field_name, "missing required field"))
     return value
 
 
@@ -393,9 +391,7 @@ def _read_csv(
         return rows
 
 
-def _parse_universities(
-    directory: Path, issues: list[ValidationIssue]
-) -> list[UniversitySeed]:
+def _parse_universities(directory: Path, issues: list[ValidationIssue]) -> list[UniversitySeed]:
     rows = _read_csv(directory, UNIVERSITY_FILE, UNIVERSITY_COLUMNS, issues)
     if rows is None:
         return []
@@ -469,9 +465,7 @@ def _parse_universities(
     return parsed
 
 
-def _parse_opportunities(
-    directory: Path, issues: list[ValidationIssue]
-) -> list[OpportunitySeed]:
+def _parse_opportunities(directory: Path, issues: list[ValidationIssue]) -> list[OpportunitySeed]:
     rows = _read_csv(directory, OPPORTUNITY_FILE, OPPORTUNITY_COLUMNS, issues)
     if rows is None:
         return []
@@ -522,12 +516,8 @@ def _parse_opportunities(
             else:
                 funding_type = FundingType(funding_type_raw)
 
-        provider_name = _require(
-            row_data, "provider_name", OPPORTUNITY_FILE, row_number, issues
-        )
-        description = _require(
-            row_data, "description", OPPORTUNITY_FILE, row_number, issues
-        )
+        provider_name = _require(row_data, "provider_name", OPPORTUNITY_FILE, row_number, issues)
+        description = _require(row_data, "description", OPPORTUNITY_FILE, row_number, issues)
         official_url = _validate_required_url(
             row_data, "official_url", OPPORTUNITY_FILE, row_number, issues
         )
@@ -595,9 +585,7 @@ def _parse_cycles(directory: Path, issues: list[ValidationIssue]) -> list[CycleS
     parsed: list[CycleSeed] = []
     seen_keys: dict[tuple[str, str, str], int] = {}
     for row_number, row_data in rows:
-        opportunity_slug = _require(
-            row_data, "opportunity_slug", CYCLE_FILE, row_number, issues
-        )
+        opportunity_slug = _require(row_data, "opportunity_slug", CYCLE_FILE, row_number, issues)
         if opportunity_slug:
             _check_example_slug(
                 opportunity_slug, "opportunity_slug", CYCLE_FILE, row_number, issues
@@ -635,12 +623,8 @@ def _parse_cycles(directory: Path, issues: list[ValidationIssue]) -> list[CycleS
                 )
             )
 
-        amount_min = _parse_optional_decimal(
-            row_data, "amount_min", CYCLE_FILE, row_number, issues
-        )
-        amount_max = _parse_optional_decimal(
-            row_data, "amount_max", CYCLE_FILE, row_number, issues
-        )
+        amount_min = _parse_optional_decimal(row_data, "amount_min", CYCLE_FILE, row_number, issues)
+        amount_max = _parse_optional_decimal(row_data, "amount_max", CYCLE_FILE, row_number, issues)
         if amount_min is not None and amount_max is not None and amount_min > amount_max:
             issues.append(
                 ValidationIssue(
@@ -710,9 +694,7 @@ def validate_seed_directory(db: Session, directory: Path) -> ValidationResult:
         )
         return ValidationResult(directory=directory, data=SeedData(), issues=issues)
     if not directory.is_dir():
-        issues.append(
-            ValidationIssue(str(directory), 0, None, "seed directory does not exist")
-        )
+        issues.append(ValidationIssue(str(directory), 0, None, "seed directory does not exist"))
         return ValidationResult(directory=directory, data=SeedData(), issues=issues)
 
     universities = _parse_universities(directory, issues)

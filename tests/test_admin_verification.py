@@ -483,9 +483,7 @@ def test_manual_unverified_requires_notes(
     opportunity = _create_opportunity(client, admin_headers)
     opportunity_id = str(opportunity["id"])
 
-    no_notes = _verify(
-        client, admin_headers, "funding_opportunity", opportunity_id, "unverified"
-    )
+    no_notes = _verify(client, admin_headers, "funding_opportunity", opportunity_id, "unverified")
     assert no_notes.status_code == 422
     assert no_notes.json()["error"]["code"] == "notes_required"
 
@@ -516,9 +514,7 @@ def test_consistency_checker_and_cli(
     unexplained_id = str(unexplained["id"])
     # Change the cached status directly in the database with no history row.
     db_session.execute(
-        text(
-            "UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"
-        ),
+        text("UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"),
         {"status": "rejected", "id": uuid.UUID(unexplained_id)},
     )
     db_session.commit()
@@ -544,9 +540,7 @@ def test_consistency_checker_and_cli(
 
     # Restore the direct edit and create a history-backed record.
     db_session.execute(
-        text(
-            "UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"
-        ),
+        text("UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"),
         {"status": "unverified", "id": uuid.UUID(unexplained_id)},
     )
     db_session.commit()

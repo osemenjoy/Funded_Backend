@@ -116,18 +116,14 @@ def main(argv: list[str] | None = None) -> int:
         "check-verification",
         help="Check record verification state against verification history",
     )
-    seed_parser = subparsers.add_parser(
-        "seed", help="Validate and import a seed CSV batch"
-    )
+    seed_parser = subparsers.add_parser("seed", help="Validate and import a seed CSV batch")
     seed_parser.add_argument(
         "--dir",
         dest="directory",
         default="seed/batch1",
         help="Seed batch directory (default: seed/batch1)",
     )
-    seed_parser.add_argument(
-        "--admin-email", required=True, help="Email of an active admin user"
-    )
+    seed_parser.add_argument("--admin-email", required=True, help="Email of an active admin user")
     seed_parser.add_argument(
         "--apply",
         action="store_true",
