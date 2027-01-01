@@ -29,7 +29,7 @@ List endpoints return `{items, total, limit, offset}` (`limit` default 25, max
 | POST | `/api/v1/admin/funding-opportunities` | Create as `draft` with `verification_status = unverified` |
 | GET | `/api/v1/admin/funding-opportunities/{opportunity_id}` | Get one with cycles, linked universities, linked professors |
 | PATCH | `/api/v1/admin/funding-opportunities/{opportunity_id}` | Partial update (including `professor_ids` for supervisor-funded positions) |
-| POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/publish` | Publish (requires `source_url`, `verified_at`, and linked professor when supervisor-funded) |
+| POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/publish` | Publish (requires `verification_status = verified`, `source_url`, `verified_at`, and linked professor when supervisor-funded) |
 | POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/archive` | Archive |
 | GET | `/api/v1/admin/funding-opportunities/{opportunity_id}/cycles` | List cycles for an opportunity |
 | POST | `/api/v1/admin/funding-opportunities/{opportunity_id}/cycles` | Create cycle (links `university_ids`) |

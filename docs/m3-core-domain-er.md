@@ -1,7 +1,41 @@
-# M3 Core Domain ER Diagram (M3.1 – M3.4)
+# Current Database ER Diagram (M3.11)
+
+Matches `docs/schema.dbml` and the current SQLAlchemy models.
 
 ```mermaid
 erDiagram
+    users {
+        uuid id PK
+        varchar full_name
+        varchar email UK
+        varchar password_hash
+        boolean is_email_verified
+        boolean is_active
+        boolean is_admin
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    email_tokens {
+        uuid id PK
+        uuid user_id FK
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz used_at
+        varchar purpose
+        timestamptz created_at
+    }
+
+    refresh_tokens {
+        uuid id PK
+        uuid user_id FK
+        uuid family_id
+        varchar token_hash UK
+        timestamptz expires_at
+        timestamptz revoked_at
+        timestamptz created_at
+    }
+
     universities {
         uuid id PK
         varchar name
@@ -207,10 +241,26 @@ erDiagram
         timestamptz created_at
     }
 
+    users ||--o{ email_tokens : "owns (CASCADE)"
+    users ||--o{ refresh_tokens : "owns (CASCADE)"
     users ||--o{ verification_history : "verified_by (SET NULL)"
+    users ||--o{ admin_audit_log : "admin_user_id (SET NULL)"
+
+    professors ||--o{ professor_affiliations : "has affiliations (CASCADE)"
+    universities ||--o{ professor_affiliations : "affiliated with (university delete RESTRICT)"
+    professors ||--o{ professor_research_areas : "has research areas (CASCADE)"
+    research_areas ||--o{ professor_research_areas : "linked professors (CASCADE)"
+
+    funding_opportunities ||--o{ funding_cycles : "has cycles (RESTRICT)"
+    funding_opportunities ||--o{ funding_opportunity_professors : "linked professors (CASCADE)"
+    professors ||--o{ funding_opportunity_professors : "linked opportunities (CASCADE)"
+    funding_cycles ||--o{ funding_cycle_universities : "offered at (CASCADE)"
+    universities ||--o{ funding_cycle_universities : "hosts cycle (CASCADE)"
+
     funding_cycles ||--o{ verification_history : "target (RESTRICT)"
     funding_opportunities ||--o{ verification_history : "target (RESTRICT)"
     professors ||--o{ verification_history : "target (RESTRICT)"
+
     data_sources ||--o{ source_universities : "covers (CASCADE)"
     universities ||--o{ source_universities : "covered by (CASCADE)"
     data_sources ||--o{ ingestion_runs : "runs (RESTRICT)"
@@ -221,15 +271,4 @@ erDiagram
     professors ||--o{ source_records : "target (RESTRICT)"
     funding_opportunities ||--o{ source_records : "target (RESTRICT)"
     funding_cycles ||--o{ source_records : "target (RESTRICT)"
-    users ||--o{ admin_audit_log : "admin_user_id (SET NULL)"
-
-    universities ||--o{ professor_affiliations : "affiliated with (university delete RESTRICT)"
-    professors ||--o{ professor_affiliations : "has affiliations (CASCADE)"
-    professors ||--o{ professor_research_areas : "has research areas (CASCADE)"
-    research_areas ||--o{ professor_research_areas : "linked professors (CASCADE)"
-    funding_opportunities ||--o{ funding_cycles : "has cycles (RESTRICT)"
-    funding_cycles ||--o{ funding_cycle_universities : "offered at (CASCADE)"
-    universities ||--o{ funding_cycle_universities : "hosts cycle (CASCADE)"
-    funding_opportunities ||--o{ funding_opportunity_professors : "linked professors (CASCADE)"
-    professors ||--o{ funding_opportunity_professors : "linked opportunities (CASCADE)"
 ```

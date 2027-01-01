@@ -61,9 +61,25 @@ All endpoints under `/api/v1/admin` require an admin Bearer access token.
 
 Full details: `docs/api.md`.
 
+## Seed data import
+
+See `seed/README.md` for the CSV format, validation rules, data entry rules,
+and commands. Default is a dry run; writes require `--apply`:
+
+```bash
+uv run python -m app.cli seed --dir seed/batch1 --admin-email admin@example.com
+uv run python -m app.cli seed --dir seed/batch1 --admin-email admin@example.com --apply
+```
+
+Add `--verify` for recently human-checked rows and `--publish` to publish
+verified opportunities through the publish gate.
+
 ## Documentation
 
 - Admin API endpoint table: `docs/api.md`
+- ADR index: `docs/adr/README.md`
 - Admin API design decisions: `docs/adr/0003-admin-api.md`
 - Verification design decisions: `docs/adr/0004-verification.md`
-- Database schema: `docs/schema.dbml` and `docs/m3-core-domain-design.md`
+- Seed file format and commands: `seed/README.md`
+- Database schema: `docs/schema.dbml`, `docs/m3-core-domain-design.md`, and
+  the ER diagram `docs/m3-core-domain-er.md`
