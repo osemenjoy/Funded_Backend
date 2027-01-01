@@ -1,0 +1,3 @@
+slug,title,funding_type,provider_name,provider_type,description,funding_coverage,official_url,source_url,international_eligibility,eligible_degree_levels,university_slugs,checked_on,human_checked
+fixture-scholarship-one,Fixture Scholarship One,scholarship,Fixture Funder,government,Short fixture description one.,partial tuition,https://fixture-one.test/opp1,https://fixture-one.test/opp1,unknown,masters;phd,fixture-university-one,2026-01-01,no
+fixture-bursary-two,Fixture Bursary Two,bursary,Fixture University Two,university,Short fixture description two.,stipend,https://fixture-two.test/opp2,https://fixture-two.test/opp2,,phd,fixture-university-two,2026-01-01,no

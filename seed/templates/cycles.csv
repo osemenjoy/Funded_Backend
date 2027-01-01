@@ -1,0 +1,4 @@
+opportunity_slug,cycle_name,academic_year,intake,application_open_date,application_deadline,amount_min,amount_max,currency,international_eligibility,application_url,source_url
+cgrs-m,Fall 2026 competition,,,,2026-12-01,27000,27000,CAD,no,,https://nserc.canada.ca/en/funding-opportunity/canada-graduate-research-scholarship-masters-program
+trudeau-doctoral,2027 scholarship competition,,,,2026-11-06,,,CAD,yes,,https://www.grad.ubc.ca/node/3311
+quebec-pbeee,2026-2027 competition,2026-2027,,,2025-12-02,,,CAD,yes,,https://frq.gouv.qc.ca/app/uploads/2025/07/8.pbeee_2026-2027_vf-approuvee_abida-4.pdf

@@ -1,0 +1,9 @@
+slug,name,country,province,city,website_url,institution_type
+university-of-toronto,University of Toronto,Canada,ON,Toronto,https://www.utoronto.ca,public_university
+university-of-waterloo,University of Waterloo,Canada,ON,Waterloo,https://uwaterloo.ca,public_university
+mcgill-university,McGill University,Canada,QC,Montreal,https://www.mcgill.ca,public_university
+university-of-british-columbia,University of British Columbia,Canada,BC,Vancouver,https://www.ubc.ca,public_university
+university-of-alberta,University of Alberta,Canada,AB,Edmonton,https://www.ualberta.ca,public_university
+university-of-calgary,University of Calgary,Canada,AB,Calgary,https://www.ucalgary.ca,public_university
+university-of-ottawa,University of Ottawa,Canada,ON,Ottawa,https://www.uottawa.ca,public_university
+carleton-university,Carleton University,Canada,ON,Ottawa,https://carleton.ca,public_university

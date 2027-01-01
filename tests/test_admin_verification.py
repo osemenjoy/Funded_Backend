@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import app.modules.verification.service as verification_service
@@ -16,6 +16,7 @@ from app.modules.funding.models import FundingCycle, FundingOpportunity
 from app.modules.professors.models import Professor
 from app.modules.verification.models import VerificationHistory
 from app.modules.verification.service import (
+    InconsistencyCategory,
     find_inconsistencies,
     reconstruct_state,
     record_verification,
@@ -476,6 +477,28 @@ def test_verification_replay_and_reconstruct_state(
     assert record.verified_at == history_rows[2].verified_at
 
 
+def test_manual_unverified_requires_notes(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    opportunity = _create_opportunity(client, admin_headers)
+    opportunity_id = str(opportunity["id"])
+
+    no_notes = _verify(client, admin_headers, "funding_opportunity", opportunity_id, "unverified")
+    assert no_notes.status_code == 422
+    assert no_notes.json()["error"]["code"] == "notes_required"
+
+    with_notes = _verify(
+        client,
+        admin_headers,
+        "funding_opportunity",
+        opportunity_id,
+        "unverified",
+        notes="Reverted after duplicate entry",
+    )
+    assert with_notes.status_code == 201, with_notes.text
+    assert with_notes.json()["verification_status"] == "unverified"
+
+
 def test_consistency_checker_and_cli(
     client: TestClient,
     admin_headers: dict[str, str],
@@ -487,14 +510,39 @@ def test_consistency_checker_and_cli(
 
     opportunity = _create_opportunity(client, admin_headers)
     opportunity_id = str(opportunity["id"])
-    legacy = _create_opportunity(client, admin_headers)
-    legacy_id = str(legacy["id"])
-    # Legacy row with a status but no history must not be a false positive.
-    db_session.expire_all()
-    legacy_row = db_session.get(FundingOpportunity, uuid.UUID(legacy_id))
-    assert legacy_row is not None
-    legacy_row.verification_status = VerificationStatus.VERIFIED
-    legacy_row.verified_at = datetime.now(UTC)
+    unexplained = _create_opportunity(client, admin_headers)
+    unexplained_id = str(unexplained["id"])
+    # Change the cached status directly in the database with no history row.
+    db_session.execute(
+        text("UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"),
+        {"status": "rejected", "id": uuid.UUID(unexplained_id)},
+    )
+    db_session.commit()
+
+    inconsistencies = find_inconsistencies(db_session)
+    assert len(inconsistencies) == 1
+    issue = inconsistencies[0]
+    assert issue.category is InconsistencyCategory.UNEXPLAINED_STATE
+    assert issue.target_type.value == "funding_opportunity"
+    assert issue.target_id == uuid.UUID(unexplained_id)
+    assert issue.actual_status is VerificationStatus.REJECTED
+    assert issue.expected_status is VerificationStatus.UNVERIFIED
+    assert issue.actual_verified_at is None
+    assert issue.expected_verified_at is None
+
+    testing_session = sessionmaker(bind=db_session.get_bind(), autoflush=False, autocommit=False)
+    monkeypatch.setattr(cli, "SessionLocal", testing_session)
+    assert cli.main(["check-verification"]) == 1
+    output = capsys.readouterr().out
+    assert unexplained_id in output
+    assert "UNEXPLAINED STATE" in output
+    assert "MISMATCH" not in output
+
+    # Restore the direct edit and create a history-backed record.
+    db_session.execute(
+        text("UPDATE funding_opportunities SET verification_status = :status WHERE id = :id"),
+        {"status": "unverified", "id": uuid.UUID(unexplained_id)},
+    )
     db_session.commit()
     assert find_inconsistencies(db_session) == []
 
@@ -518,17 +566,17 @@ def test_consistency_checker_and_cli(
     inconsistencies = find_inconsistencies(db_session)
     assert len(inconsistencies) == 1
     issue = inconsistencies[0]
+    assert issue.category is InconsistencyCategory.MISMATCH
     assert issue.target_type.value == "funding_opportunity"
     assert issue.target_id == uuid.UUID(opportunity_id)
     assert issue.actual_status is VerificationStatus.REJECTED
     assert issue.expected_status is VerificationStatus.VERIFIED
 
-    testing_session = sessionmaker(bind=db_session.get_bind(), autoflush=False, autocommit=False)
-    monkeypatch.setattr(cli, "SessionLocal", testing_session)
     assert cli.main(["check-verification"]) == 1
     output = capsys.readouterr().out
     assert opportunity_id in output
-    assert "INCONSISTENCY" in output
+    assert "MISMATCH" in output
+    assert "UNEXPLAINED STATE" not in output
 
     db_session.expire_all()
     row = db_session.get(FundingOpportunity, uuid.UUID(opportunity_id))

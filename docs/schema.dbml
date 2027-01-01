@@ -1,102 +1,88 @@
 // ============================================================
-// GRADUATE FUNDING DISCOVERY PLATFORM — DB-DESIGN-GFDP-002
+// GRADUATE FUNDING DISCOVERY PLATFORM — CURRENT DATABASE SCHEMA
 // Database: PostgreSQL
 // Diagram format: DBML (dbdiagram.io)
-// Aligned with: PRD-GFDP-002 (v2.0)
+// Aligned with: SQLAlchemy models in app/modules/*/models.py
 // ============================================================
 //
-// DEFERRED (per PRD-GFDP-002 §7.3) — not in this schema:
-//   programmes, programme_admission_cycles, programme_professors,
-//   funding_cycle_programmes, saved_programmes
+// Tables not yet implemented by SQLAlchemy models (for example saved items,
+// applications, outreach, notifications, and email delivery) are intentionally
+// not listed here. Add them to the DBML when their models and migration land.
 //
 // CONVENTIONS:
 //   - All timestamp columns are timestamptz (TIMESTAMP WITH TIME ZONE).
-//   - All *created_at / *updated_at columns receive DEFAULT now() in the
-//     migration; omitted here for DBML readability.
-//   - Status columns are varchar with documented allowed values and CHECK
-//     constraints (Python StrEnum, native_enum=False).
-//   - User-linked catalogue FK behaviour: RESTRICT / NO ACTION.
-//     Never CASCADE from user activity to canonical catalogue.
+//   - Server-defaulted timestamps use now(); updated_at is nullable.
+//   - Enum-like status columns are varchar with CHECK constraints
+//     (Python StrEnum, native_enum=False).
+//   - User-linked catalogue FK behaviour: RESTRICT / NO ACTION where deleting
+//     canonical catalogue data must be prevented; child link rows cascade.
+//   - Exact constraint/index names follow the shared SQLAlchemy naming
+//     convention and are documented in docs/m3-core-domain-design.md.
 // ============================================================
 
 
 // ============================================================
-// 1. USER MANAGEMENT
+// 1. AUTH AND USER MANAGEMENT
 // ============================================================
 
 Table users {
   id uuid [pk]
   full_name varchar(255) [not null]
-  email varchar(255) [not null, unique]
+  email varchar(255) [not null]
   password_hash varchar(255) [not null]
   is_email_verified boolean [not null, default: false]
   is_active boolean [not null, default: true]
   is_admin boolean [not null, default: false]
-  created_at timestamp [not null]
-  updated_at timestamp
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz
 
   indexes {
-    email [unique]
-    (is_active, is_admin)
+    email [unique, name: 'ix_users_email']
+    (is_active, is_admin) [name: 'ix_users_is_active_is_admin']
   }
-}
-
-Table user_preferences {
-  id uuid [pk]
-  user_id uuid [not null, unique]
-  preferred_degree_levels jsonb
-  preferred_countries jsonb [default: "canada"]
-  preferred_funding_types jsonb
-  created_at timestamp [not null]
-  updated_at timestamp
-}
-
-Table notification_preferences {
-  id uuid [pk]
-  user_id uuid [not null, unique]
-  email_notifications_enabled boolean [not null, default: true]
-  morning_delivery_time time
-  evening_delivery_time time
-  timezone varchar(100) [not null, default: 'Africa/Lagos']
-  created_at timestamp [not null]
-  updated_at timestamp
 }
 
 Table email_tokens {
   id uuid [pk]
-  user_id uuid [not null]
-  token_hash varchar(255) [not null, unique]
-  expires_at timestamp [not null]
-  used_at timestamp
-  purpose varchar(255)  // 'email_verification' | 'password_reset'
-  created_at timestamp [not null]
+  user_id uuid [not null] // FK users.id ON DELETE CASCADE
+  token_hash varchar(255) [not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz
+  purpose varchar(255) [not null] // 'email_verification' | 'password_reset'
+  created_at timestamptz [not null, default: `now()`]
+
+  // UNIQUE INDEX ix_email_tokens_token_hash (token_hash)
+  // INDEX ix_email_tokens_user_id (user_id)
+  // INDEX ix_email_tokens_expires_at (expires_at)
 
   indexes {
-    user_id
-    expires_at
+    user_id [name: 'ix_email_tokens_user_id']
+    token_hash [unique, name: 'ix_email_tokens_token_hash']
+    expires_at [name: 'ix_email_tokens_expires_at']
   }
 }
 
 Table refresh_tokens {
   id uuid [pk]
-  user_id uuid [not null]
+  user_id uuid [not null] // FK users.id ON DELETE CASCADE
   family_id uuid [not null]
-  token_hash varchar(255) [not null, unique]
-  expires_at timestamp [not null]
-  revoked_at timestamp
-  created_at timestamp [not null]
+  token_hash varchar(255) [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
 
   indexes {
-    user_id
-    expires_at
-    (user_id, revoked_at)
+    user_id [name: 'ix_refresh_tokens_user_id']
+    family_id [name: 'ix_refresh_tokens_family_id']
+    token_hash [unique, name: 'ix_refresh_tokens_token_hash']
+    expires_at [name: 'ix_refresh_tokens_expires_at']
+    (user_id, revoked_at) [name: 'ix_refresh_tokens_user_id_revoked_at']
   }
 }
 
 
 // ============================================================
 // 2. ACADEMIC CATALOGUE
-// (programmes and programme_admission_cycles DEFERRED)
 // ============================================================
 
 Table universities {
@@ -104,20 +90,24 @@ Table universities {
   name varchar(255) [not null]
   slug varchar(255) [not null]
   country varchar(100) [not null]
-  province varchar(100)  // added: needed for MVP filter (§6.4 FR-S2)
+  province varchar(100)
   city varchar(100)
   website_url text
   logo_url text
   description text
   institution_type varchar(50)
   is_active boolean [not null, default: true]
-  created_at timestamp [not null]
-  updated_at timestamp
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [default: `now()`]
+
+  // UNIQUE uq_universities_country (country, slug)
+  // INDEX ix_universities_name (name)
+  // INDEX ix_universities_province (province)
 
   indexes {
-    (country, slug) [unique]
-    name
-    province
+    (country, slug) [unique, name: 'uq_universities_country']
+    name [name: 'ix_universities_name']
+    province [name: 'ix_universities_province']
   }
 }
 
@@ -132,21 +122,25 @@ Table professors {
   recruitment_status varchar(50) [not null, default: 'unknown']
   recruitment_verified_at timestamptz
   verification_status varchar(50) [not null, default: 'unverified']
-  openalex_id varchar(255) [unique]
+  openalex_id varchar(255)
   verified_at timestamptz
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
-  // recruitment_status CHECK: explicitly_recruiting | not_recruiting | unknown
-  // verification_status CHECK: unverified | verified | needs_recheck | rejected | stale
+  // UNIQUE uq_professors_openalex_id (openalex_id)
+  // CHECK ck_professors_recruitment_status:
+  //   explicitly_recruiting | not_recruiting | unknown
+  // CHECK ck_professors_verification_status:
+  //   unverified | verified | needs_recheck | rejected | stale
   // Current verification state lives on the record; history is in verification_history.
 
   indexes {
-    full_name
-    email
-    recruitment_status
-    verification_status
-    verified_at
+    full_name [name: 'ix_professors_full_name']
+    email [name: 'ix_professors_email']
+    recruitment_status [name: 'ix_professors_recruitment_status']
+    verification_status [name: 'ix_professors_verification_status']
+    verified_at [name: 'ix_professors_verified_at']
+    openalex_id [unique, name: 'uq_professors_openalex_id']
   }
 }
 
@@ -163,23 +157,31 @@ Table professor_affiliations {
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
+  // UNIQUE uq_professor_affiliations_professor_id (professor_id, university_id)
   // CHECK ck_professor_affiliations_date_order:
   //   end_date IS NULL OR start_date IS NULL OR end_date >= start_date
   // Partial unique index uq_professor_affiliations_one_primary on
   //   (professor_id) WHERE is_primary = true: at most one primary per professor.
 
   indexes {
-    professor_id
-    university_id
-    (professor_id, university_id) [unique]
+    professor_id [name: 'ix_professor_affiliations_professor_id']
+    university_id [name: 'ix_professor_affiliations_university_id']
+    (professor_id, university_id) [unique, name: 'uq_professor_affiliations_professor_id']
+    (professor_id) [unique, name: 'uq_professor_affiliations_one_primary', note: 'WHERE is_primary = true']
   }
 }
 
 Table research_areas {
   id uuid [pk]
-  name varchar(255) [not null, unique]
+  name varchar(255) [not null]
   description text
   created_at timestamptz [not null, default: `now()`]
+
+  // UNIQUE uq_research_areas_name (name)
+
+  indexes {
+    name [unique, name: 'uq_research_areas_name']
+  }
 }
 
 Table professor_research_areas {
@@ -218,30 +220,31 @@ Table funding_opportunities {
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
-  // funding_type CHECK: scholarship | bursary | grant | studentship
-  //   | tuition_waiver | ra_ship | ta_ship
+  // CHECK ck_funding_opportunities_funding_type: scholarship | bursary | grant
+  //   | studentship | tuition_waiver | ra_ship | ta_ship
   //   | supervisor_funded_position | departmental_package | other
-  // international_eligibility CHECK: yes | no | unknown
-  //   (not null, default unknown; never defaults to yes)
-  // status CHECK: draft | published | archived (publication status)
+  // CHECK ck_funding_opportunities_international_eligibility:
+  //   yes | no | unknown (not null, default unknown; never defaults to yes)
+  // CHECK ck_funding_opportunities_status: draft | published | archived
   // CHECK ck_funding_opportunities_published_requires_verification:
   //   status <> 'published' OR (source_url IS NOT NULL AND verified_at IS NOT NULL)
-  // verification_status CHECK: unverified | verified | needs_recheck | rejected | stale
+  // CHECK ck_funding_opportunities_verification_status:
+  //   unverified | verified | needs_recheck | rejected | stale
 
   indexes {
-    slug [unique]
-    title
-    funding_type
-    status
-    international_eligibility
-    verification_status
-    verified_at
+    slug [unique, name: 'ix_funding_opportunities_slug']
+    title [name: 'ix_funding_opportunities_title']
+    funding_type [name: 'ix_funding_opportunities_funding_type']
+    status [name: 'ix_funding_opportunities_status']
+    international_eligibility [name: 'ix_funding_opportunities_international_eligibility']
+    verification_status [name: 'ix_funding_opportunities_verification_status']
+    verified_at [name: 'ix_funding_opportunities_verified_at']
   }
 }
 
 Table funding_cycles {
   id uuid [pk]
-  funding_opportunity_id uuid [not null]
+  funding_opportunity_id uuid [not null] // FK funding_opportunities.id ON DELETE RESTRICT
   cycle_name varchar(150)
   academic_year varchar(20)
   intake varchar(100)
@@ -264,31 +267,30 @@ Table funding_cycles {
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
-  // FK funding_opportunity_id REFERENCES funding_opportunities.id
-  //   ON DELETE RESTRICT (cycles are never hard-deleted with their opportunity)
-  // status CHECK: open | closed | upcoming | unknown
-  // international_eligibility CHECK: yes | no | unknown (not null, default unknown)
-  // recruitment_status CHECK: open | closed | unknown
-  // verification_status CHECK: unverified | verified | needs_recheck | rejected | stale
   // CHECK ck_funding_cycles_amount_range:
   //   amount_min IS NULL OR amount_max IS NULL OR amount_min <= amount_max
   // CHECK ck_funding_cycles_application_date_order:
   //   application_open_date IS NULL OR application_deadline IS NULL
   //   OR application_open_date <= application_deadline
+  // CHECK ck_funding_cycles_status: open | closed | upcoming | unknown
+  // CHECK ck_funding_cycles_international_eligibility: yes | no | unknown
+  // CHECK ck_funding_cycles_recruitment_status: open | closed | unknown
+  // CHECK ck_funding_cycles_verification_status:
+  //   unverified | verified | needs_recheck | rejected | stale
   // UNIQUE uq_funding_cycles_funding_opportunity_id
   //   (funding_opportunity_id, cycle_name, academic_year)
   //   NULLS NOT DISTINCT (Postgres 15+): NULL cycle_name/academic_year
   //   still count as equal for duplicate detection.
 
   indexes {
-    funding_opportunity_id
-    (funding_opportunity_id, cycle_name, academic_year) [unique]
-    application_deadline
-    status
-    recruitment_status
-    international_eligibility
-    verification_status
-    verified_at
+    funding_opportunity_id [name: 'ix_funding_cycles_funding_opportunity_id']
+    (funding_opportunity_id, cycle_name, academic_year) [unique, name: 'uq_funding_cycles_funding_opportunity_id']
+    application_deadline [name: 'ix_funding_cycles_application_deadline']
+    status [name: 'ix_funding_cycles_status']
+    recruitment_status [name: 'ix_funding_cycles_recruitment_status']
+    international_eligibility [name: 'ix_funding_cycles_international_eligibility']
+    verification_status [name: 'ix_funding_cycles_verification_status']
+    verified_at [name: 'ix_funding_cycles_verified_at']
   }
 }
 
@@ -297,24 +299,24 @@ Table funding_cycles {
 // awards that are not supervisor-funded.
 
 Table funding_opportunity_professors {
-  funding_opportunity_id uuid [not null] // FK ON DELETE CASCADE
-  professor_id uuid [not null] // FK ON DELETE CASCADE
+  funding_opportunity_id uuid [not null] // FK funding_opportunities.id ON DELETE CASCADE
+  professor_id uuid [not null] // FK professors.id ON DELETE CASCADE
   created_at timestamptz [not null, default: `now()`]
 
   indexes {
     (funding_opportunity_id, professor_id) [pk]
-    professor_id
+    professor_id [name: 'ix_funding_opportunity_professors_professor_id']
   }
 }
 
 Table funding_cycle_universities {
-  funding_cycle_id uuid [not null] // FK ON DELETE CASCADE
-  university_id uuid [not null] // FK ON DELETE CASCADE
+  funding_cycle_id uuid [not null] // FK funding_cycles.id ON DELETE CASCADE
+  university_id uuid [not null] // FK universities.id ON DELETE CASCADE
   created_at timestamptz [not null, default: `now()`]
 
   indexes {
     (funding_cycle_id, university_id) [pk]
-    university_id
+    university_id [name: 'ix_funding_cycle_universities_university_id']
   }
 }
 
@@ -323,15 +325,15 @@ Table funding_cycle_universities {
 // 4. VERIFICATION
 // ============================================================
 // Polymorphic audit trail. Exactly one of the three entity FKs
-// must be populated per row (enforce with CHECK in Alembic).
+// must be populated per row (enforced by CHECK).
 // Current state also lives on the entity itself
 // (verification_status + verified_at) per PRD §6.10 FR-V2.
 
 Table verification_history {
   id uuid [pk]
-  funding_opportunity_id uuid // nullable FK ON DELETE RESTRICT
-  funding_cycle_id uuid // nullable FK ON DELETE RESTRICT
-  professor_id uuid // nullable FK ON DELETE RESTRICT
+  funding_cycle_id uuid // nullable FK funding_cycles.id ON DELETE RESTRICT
+  funding_opportunity_id uuid // nullable FK funding_opportunities.id ON DELETE RESTRICT
+  professor_id uuid // nullable FK professors.id ON DELETE RESTRICT
   verification_status varchar(50) [not null]
   verification_method varchar(50) [not null]
   evidence_url text
@@ -340,108 +342,27 @@ Table verification_history {
   verified_at timestamptz [not null]
   created_at timestamptz [not null, default: `now()`]
 
-  // verification_status CHECK: unverified | verified | needs_recheck | rejected | stale
-  // verification_method CHECK: manual | automated
   // CHECK chk_vh_single_target:
   //   num_nonnulls(funding_cycle_id, funding_opportunity_id, professor_id) = 1
+  // CHECK ck_verification_history_verification_status:
+  //   unverified | verified | needs_recheck | rejected | stale
+  // CHECK ck_verification_history_verification_method: manual | automated
   // Append-only by convention: repository code must not expose update/delete
   // helpers; this is not enforced by the database.
 
   indexes {
-    funding_opportunity_id
-    funding_cycle_id
-    professor_id
-    verification_status
-    verified_at
-    verified_by
+    funding_cycle_id [name: 'ix_verification_history_funding_cycle_id']
+    funding_opportunity_id [name: 'ix_verification_history_funding_opportunity_id']
+    professor_id [name: 'ix_verification_history_professor_id']
+    verification_status [name: 'ix_verification_history_verification_status']
+    verified_at [name: 'ix_verification_history_verified_at']
+    verified_by [name: 'ix_verification_history_verified_by']
   }
 }
 
 
 // ============================================================
-// 5. USER ACTIVITIES
-// (saved_programmes DEFERRED)
-// ============================================================
-
-Table saved_funding_opportunities {
-  id uuid [pk]
-  user_id uuid [not null]
-  funding_opportunity_id uuid [not null]
-  created_at timestamp [not null]
-
-  indexes {
-    (user_id, funding_opportunity_id) [unique]
-    funding_opportunity_id
-  }
-}
-
-Table saved_professors {
-  id uuid [pk]
-  user_id uuid [not null]
-  professor_id uuid [not null]
-  created_at timestamp [not null]
-
-  indexes {
-    (user_id, professor_id) [unique]
-    professor_id
-  }
-}
-
-// Applications link to a funding cycle only (PRD §6.6, §7.3).
-// FK to funding_cycles uses RESTRICT: a cycle referenced by an
-// application can never be hard-deleted; it is soft-closed via status.
-
-Table applications {
-  id uuid [pk]
-  user_id uuid [not null]
-  funding_cycle_id uuid [not null]
-  application_name varchar(255)
-  status varchar(50) [not null, default: 'draft']
-  application_url text
-  deadline date
-  submitted_at timestamp
-  decision_date date
-  notes text
-  created_at timestamp [not null]
-  updated_at timestamp
-
-  // status: draft | submitted | interview | offer | rejected | withdrawn
-
-  indexes {
-    user_id
-    funding_cycle_id
-    status
-    deadline
-    (user_id, funding_cycle_id) [unique]
-  }
-}
-
-Table outreach_records {
-  id uuid [pk]
-  user_id uuid [not null]
-  professor_id uuid [not null]
-  subject varchar(255)
-  message_summary text
-  communication_channel varchar(50) [not null, default: 'email']
-  status varchar(50) [not null, default: 'draft']
-  sent_at timestamp
-  response_received_at timestamp
-  follow_up_date date
-  notes text
-  created_at timestamp [not null]
-  updated_at timestamp
-
-  indexes {
-    user_id
-    professor_id
-    status
-    follow_up_date
-  }
-}
-
-
-// ============================================================
-// 6. DATA SOURCES AND INGESTION
+// 5. DATA SOURCES AND INGESTION
 // ============================================================
 
 Table data_sources {
@@ -458,29 +379,32 @@ Table data_sources {
   // Permission assessment (PRD §6.9 FR-I1, FR-I6)
   permission_status varchar(50) [not null, default: 'unreviewed']
   permission_notes text
-  robots_checked_at timestamptz
   terms_url text
+  robots_checked_at timestamptz
   reviewed_at timestamptz
-  review_due_at timestamptz // indexed for scheduler due-source queries
+  review_due_at timestamptz
 
   last_successful_run_at timestamptz
   next_scheduled_run_at timestamptz
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
-  // access_method CHECK: official_api | permitted_web_extraction | manual | unreviewed
-  // permission_status CHECK: approved | conditional | denied | unreviewed
+  // UNIQUE uq_data_sources_adapter_key (adapter_key, base_url)
+  // CHECK ck_data_sources_access_method:
+  //   official_api | permitted_web_extraction | manual | unreviewed
+  // CHECK ck_data_sources_permission_status:
+  //   approved | conditional | denied | unreviewed
   // Scheduler MUST reject any source where permission_status != 'approved'.
   // permission_status is a real varchar column so it can be filtered/indexed.
-  // UNIQUE uq_data_sources_adapter_key (adapter_key, base_url)
 
   indexes {
-    source_type
-    access_method
-    permission_status
-    is_active
-    next_scheduled_run_at
-    review_due_at
+    source_type [name: 'ix_data_sources_source_type']
+    access_method [name: 'ix_data_sources_access_method']
+    permission_status [name: 'ix_data_sources_permission_status']
+    is_active [name: 'ix_data_sources_is_active']
+    next_scheduled_run_at [name: 'ix_data_sources_next_scheduled_run_at']
+    review_due_at [name: 'ix_data_sources_review_due_at']
+    (adapter_key, base_url) [unique, name: 'uq_data_sources_adapter_key']
   }
 }
 
@@ -490,7 +414,7 @@ Table source_universities {
 
   indexes {
     (source_id, university_id) [pk]
-    university_id
+    university_id [name: 'ix_source_universities_university_id']
   }
 }
 
@@ -506,16 +430,16 @@ Table ingestion_runs {
   records_failed int [not null, default: 0]
   error_message text
   metadata jsonb
-  retry_of_run_id uuid // nullable self-FK ON DELETE SET NULL
+  retry_of_run_id uuid // nullable self-FK ingestion_runs.id ON DELETE SET NULL
 
-  // status CHECK: running | succeeded | failed | partial
+  // CHECK ck_ingestion_runs_status: running | succeeded | failed | partial
 
   indexes {
-    source_id
-    status
-    started_at
-    (source_id, started_at)
-    retry_of_run_id
+    source_id [name: 'ix_ingestion_runs_source_id']
+    status [name: 'ix_ingestion_runs_status']
+    started_at [name: 'ix_ingestion_runs_started_at']
+    (source_id, started_at) [name: 'ix_ingestion_runs_source_id_started_at']
+    retry_of_run_id [name: 'ix_ingestion_runs_retry_of_run_id']
   }
 }
 
@@ -529,10 +453,10 @@ Table source_records {
   external_id varchar(255)
   external_url text
   entity_type varchar(50) [not null]
-  university_id uuid // nullable FK ON DELETE RESTRICT
-  funding_opportunity_id uuid // nullable FK ON DELETE RESTRICT
-  funding_cycle_id uuid // nullable FK ON DELETE RESTRICT
-  professor_id uuid // nullable FK ON DELETE RESTRICT
+  university_id uuid // nullable FK universities.id ON DELETE RESTRICT
+  funding_opportunity_id uuid // nullable FK funding_opportunities.id ON DELETE RESTRICT
+  funding_cycle_id uuid // nullable FK funding_cycles.id ON DELETE RESTRICT
+  professor_id uuid // nullable FK professors.id ON DELETE RESTRICT
   raw_data jsonb
   content_hash varchar(128)
   first_seen_at timestamptz [not null, default: `now()`]
@@ -540,83 +464,31 @@ Table source_records {
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [default: `now()`]
 
-  // entity_type CHECK: university | professor | funding_opportunity | funding_cycle
-  // CHECK chk_sr_single_target: num_nonnulls(targets) = 1 AND target matches entity_type
+  // CHECK ck_source_records_entity_type:
+  //   university | professor | funding_opportunity | funding_cycle
+  // CHECK chk_sr_single_target:
+  //   num_nonnulls(university_id, professor_id, funding_opportunity_id, funding_cycle_id)
+  //   = 1 AND target matches entity_type
   // UNIQUE uq_source_records_source_id (source_id, entity_type, external_id)
   //   NULLS NOT DISTINCT: nullable external_id still deduplicates NULLs.
 
   indexes {
-    source_id
-    external_id
-    entity_type
-    content_hash
-    last_ingestion_run_id
-    university_id
-    funding_opportunity_id
-    funding_cycle_id
-    professor_id
-    (source_id, entity_type, external_id) [unique]
+    source_id [name: 'ix_source_records_source_id']
+    external_id [name: 'ix_source_records_external_id']
+    entity_type [name: 'ix_source_records_entity_type']
+    content_hash [name: 'ix_source_records_content_hash']
+    last_ingestion_run_id [name: 'ix_source_records_last_ingestion_run_id']
+    university_id [name: 'ix_source_records_university_id']
+    funding_opportunity_id [name: 'ix_source_records_funding_opportunity_id']
+    funding_cycle_id [name: 'ix_source_records_funding_cycle_id']
+    professor_id [name: 'ix_source_records_professor_id']
+    (source_id, entity_type, external_id) [unique, name: 'uq_source_records_source_id']
   }
 }
 
 
 // ============================================================
-// 7. NOTIFICATIONS AND EMAIL DELIVERY
-// ============================================================
-
-Table notifications {
-  id uuid [pk]
-  user_id uuid [not null]
-  title varchar(255) [not null]
-  message text
-  resource_url text
-  is_read boolean [not null, default: false]
-  created_at timestamp [not null]
-  read_at timestamp
-
-  indexes {
-    (user_id, is_read)
-    created_at
-  }
-}
-
-Table email_deliveries {
-  id uuid [pk]
-  user_id uuid [not null]
-  scheduled_for timestamp [not null]
-  sent_at timestamp
-  status varchar(50) [not null, default: 'pending']
-  subject varchar(255)
-  provider_message_id varchar(255)
-  error_message text
-  created_at timestamp [not null]
-
-  // status: pending | sent | failed | skipped
-
-  indexes {
-    user_id
-    scheduled_for
-    status
-    (user_id, scheduled_for)
-  }
-}
-
-Table email_delivery_items {
-  id uuid [pk]
-  email_delivery_id uuid [not null]
-  funding_cycle_id uuid [not null]
-  content_version varchar(128)
-  created_at timestamp [not null]
-
-  indexes {
-    (email_delivery_id, funding_cycle_id) [unique]
-    funding_cycle_id
-  }
-}
-
-
-// ============================================================
-// 8. ADMIN AUDIT
+// 6. ADMIN AUDIT
 // ============================================================
 
 Table admin_audit_log {
@@ -629,9 +501,9 @@ Table admin_audit_log {
   created_at timestamptz [not null, default: `now()`]
 
   indexes {
-    admin_user_id
-    (entity_type, entity_id)
-    created_at
+    admin_user_id [name: 'ix_admin_audit_log_admin_user_id']
+    (entity_type, entity_id) [name: 'ix_admin_audit_log_entity_type_entity_id']
+    created_at [name: 'ix_admin_audit_log_created_at']
   }
 }
 
@@ -640,9 +512,7 @@ Table admin_audit_log {
 // RELATIONSHIPS
 // ============================================================
 
-// User management
-Ref: user_preferences.user_id - users.id
-Ref: notification_preferences.user_id - users.id
+// Auth
 Ref: email_tokens.user_id > users.id
 Ref: refresh_tokens.user_id > users.id
 
@@ -663,20 +533,7 @@ Ref: funding_cycle_universities.university_id > universities.id
 Ref: verification_history.funding_opportunity_id >? funding_opportunities.id
 Ref: verification_history.funding_cycle_id >? funding_cycles.id
 Ref: verification_history.professor_id >? professors.id
-Ref: verification_history.verified_by > users.id
-
-// User activities
-Ref: saved_funding_opportunities.user_id > users.id
-Ref: saved_funding_opportunities.funding_opportunity_id > funding_opportunities.id
-Ref: saved_professors.user_id > users.id
-Ref: saved_professors.professor_id > professors.id
-Ref: applications.user_id > users.id
-Ref: applications.funding_cycle_id > funding_cycles.id  // RESTRICT in migration
-Ref: outreach_records.user_id > users.id
-Ref: outreach_records.professor_id > professors.id
-
-// Admin audit
-Ref: admin_audit_log.admin_user_id >? users.id
+Ref: verification_history.verified_by >? users.id
 
 // Data ingestion
 Ref: source_universities.source_id > data_sources.id
@@ -690,8 +547,5 @@ Ref: source_records.funding_opportunity_id >? funding_opportunities.id
 Ref: source_records.funding_cycle_id >? funding_cycles.id
 Ref: source_records.professor_id >? professors.id
 
-// Notifications
-Ref: notifications.user_id > users.id
-Ref: email_deliveries.user_id > users.id
-Ref: email_delivery_items.email_delivery_id > email_deliveries.id
-Ref: email_delivery_items.funding_cycle_id > funding_cycles.id
+// Admin audit
+Ref: admin_audit_log.admin_user_id >? users.id

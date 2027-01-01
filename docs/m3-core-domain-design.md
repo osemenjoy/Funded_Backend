@@ -17,6 +17,36 @@ All constraint names come from the shared `MetaData` naming convention in
 `CHECK` constraint (no native Postgres enum types). Every audit timestamp is
 `timestamptz` with server default `now()`.
 
+## users
+
+| Name | Kind | Why it exists |
+|---|---|---|
+| `pk_users` (`id`) | Primary key | Stable user identity referenced by tokens, verification history, and audit rows. |
+| `ix_users_email` (`email`, unique) | Unique index | Login and password-reset lookups must resolve exactly one account; also prevents duplicate registration races. |
+| `ix_users_is_active_is_admin` (`is_active`, `is_admin`) | Composite index | Supports admin-gate and active-account filtering. |
+
+## email_tokens
+
+| Name | Kind | Why it exists |
+|---|---|---|
+| `pk_email_tokens` (`id`) | Primary key | Stable token row identity. |
+| `fk_email_tokens_user_id_users` | FK `users.id` ON DELETE CASCADE | Deleting a user removes their outstanding email tokens. |
+| `ix_email_tokens_user_id` | Index | Lookup tokens for a user. |
+| `ix_email_tokens_token_hash` (unique) | Unique index | Token hashes are looked up directly and must be unique. |
+| `ix_email_tokens_expires_at` | Index | Expiry cleanup and validation queries. |
+
+## refresh_tokens
+
+| Name | Kind | Why it exists |
+|---|---|---|
+| `pk_refresh_tokens` (`id`) | Primary key | Stable refresh-token row identity. |
+| `fk_refresh_tokens_user_id_users` | FK `users.id` ON DELETE CASCADE | Deleting a user removes their refresh tokens. |
+| `ix_refresh_tokens_user_id` | Index | List/revoke all sessions for a user. |
+| `ix_refresh_tokens_family_id` | Index | Locate every token in a rotation family for replay revocation. |
+| `ix_refresh_tokens_token_hash` (unique) | Unique index | Refresh tokens are looked up by hash and must be unique. |
+| `ix_refresh_tokens_expires_at` | Index | Expiry cleanup and validation queries. |
+| `ix_refresh_tokens_user_id_revoked_at` (`user_id`, `revoked_at`) | Composite index | Find active versus revoked sessions for a user. |
+
 ## universities
 
 | Name | Kind | Why it exists |

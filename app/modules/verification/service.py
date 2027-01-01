@@ -1,6 +1,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 
@@ -41,11 +42,17 @@ _QUEUE_STATUSES = {
 }
 
 
+class InconsistencyCategory(StrEnum):
+    UNEXPLAINED_STATE = "unexplained state"
+    MISMATCH = "mismatch"
+
+
 @dataclass(frozen=True)
 class VerificationInconsistency:
     target_type: VerificationTargetType
     target_id: uuid.UUID
     display_name: str
+    category: InconsistencyCategory
     actual_status: VerificationStatus
     expected_status: VerificationStatus
     actual_verified_at: datetime | None
@@ -141,11 +148,16 @@ def _validate_rules(
                 code="invalid_evidence_url",
             )
     if (
-        status in {VerificationStatus.REJECTED, VerificationStatus.NEEDS_RECHECK}
+        status
+        in {
+            VerificationStatus.REJECTED,
+            VerificationStatus.NEEDS_RECHECK,
+            VerificationStatus.UNVERIFIED,
+        }
         and not cleaned_notes
     ):
         raise ValidationError(
-            "notes is required when status is rejected or needs_recheck",
+            "notes is required when status is rejected, needs_recheck, or unverified",
             code="notes_required",
         )
 
@@ -358,31 +370,52 @@ def _same_time(first: datetime | None, second: datetime | None) -> bool:
 
 
 def find_inconsistencies(db: Session) -> list[VerificationInconsistency]:
-    """Find records whose cached state differs from their replayed history.
+    """Find records whose cached state is unexplained or disagrees with history.
 
-    Records with no verification_history rows are treated as legacy/unmanaged
-    rows and skipped so pre-verification-API data does not create false
-    positives.
+    A record with a non-default cached state (status other than ``unverified``
+    or a non-null ``verified_at``) and zero history rows is reported as
+    ``unexplained state``. Records with history are compared against their
+    replayed state and mismatches are reported separately.
     """
     inconsistencies: list[VerificationInconsistency] = []
     for target_type, (model, history_column, _) in _TARGET_CONFIG.items():
         column = getattr(VerificationHistory, history_column)
-        target_ids = db.scalars(select(column).where(column.is_not(None)).distinct()).all()
-        for target_id in target_ids:
-            target = db.get(model, target_id)
-            if target is None:
-                continue
-            expected_status, expected_verified_at = reconstruct_state(db, target_type, target_id)
+        history_target_ids = set(
+            db.scalars(select(column).where(column.is_not(None)).distinct()).all()
+        )
+        targets = db.scalars(select(model)).all()
+        for target in targets:
             actual_status = target.verification_status
             actual_verified_at = target.verified_at
+            has_history = target.id in history_target_ids
+            if not has_history:
+                if (
+                    actual_status is not VerificationStatus.UNVERIFIED
+                    or actual_verified_at is not None
+                ):
+                    inconsistencies.append(
+                        VerificationInconsistency(
+                            target_type=target_type,
+                            target_id=target.id,
+                            display_name=_display_name(target_type, target),
+                            category=InconsistencyCategory.UNEXPLAINED_STATE,
+                            actual_status=actual_status,
+                            expected_status=VerificationStatus.UNVERIFIED,
+                            actual_verified_at=actual_verified_at,
+                            expected_verified_at=None,
+                        )
+                    )
+                continue
+            expected_status, expected_verified_at = reconstruct_state(db, target_type, target.id)
             if actual_status != expected_status or not _same_time(
                 actual_verified_at, expected_verified_at
             ):
                 inconsistencies.append(
                     VerificationInconsistency(
                         target_type=target_type,
-                        target_id=target_id,
+                        target_id=target.id,
                         display_name=_display_name(target_type, target),
+                        category=InconsistencyCategory.MISMATCH,
                         actual_status=actual_status,
                         expected_status=expected_status,
                         actual_verified_at=actual_verified_at,
