@@ -317,7 +317,7 @@ def _validate_international_eligibility(
                 filename,
                 row,
                 "international_eligibility",
-                f"must be yes, no, or unknown (got {raw_value!r})",
+                f"international_eligibility must be yes, no, or unknown (got {raw_value!r})",
             )
         )
         return InternationalEligibility.UNKNOWN
